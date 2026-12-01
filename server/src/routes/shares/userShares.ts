@@ -93,8 +93,9 @@ export function createUserSharesRouter() {
         return;
       }
       // 分类访问控制：受限分类的模型对无权限用户不可见，也不允许为其创建分享
-      // ——分享 token 是公开旁路（公开侧不校验分类），创建侧不拦的话任何登录
-      // 用户拿到 modelId 就能绕过分类白名单。ADMIN 的不可见集为空，不受影响。
+      // ——创建侧不拦的话任何登录用户拿到 modelId 就能绕过分类白名单。ADMIN 的
+      // 不可见集为空，不受影响。v6.2.2 起公开侧（publicShares.ts）也会按当前请求者
+      // 复核可见性：模型移入受限分类/权限收紧后，旧分享 token 立即失效。
       // 注意：这里校验的是「可见性」，与下方「不限自有模型」的所有权放开不冲突。
       const invisibleCategories = await getInvisibleCategoryIdsForRequest(req);
       if (model.categoryId && invisibleCategories.has(model.categoryId)) {

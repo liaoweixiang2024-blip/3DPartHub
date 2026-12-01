@@ -812,6 +812,18 @@ export async function processBatchArchiveUpload({
         .getEntries()
         .map((entry) => ({ entry, safeName: normalizeBatchArchiveEntryName(decodeZipEntryNameForUpload(entry)) }))
         .filter((item) => Boolean(item.safeName));
+      // v6.2.2：解压前先按中央目录做条目数配额（getEntries 不解压、开销极小）。
+      // 单包模型上限 200（MAX_BATCH_MODEL_FILES），每模型含图纸/预览图按 8 个文件放裕量；
+      // 海量碎文件包会先在这里被拒绝，而不是把解压循环与配额检查拖个遍（每条目的
+      // 解压字节数/总量上限在下方 extract 循环里另有强制）。
+      const MAX_ZIP_FILE_ENTRIES = MAX_BATCH_MODEL_FILES * 8;
+      const zipFileEntryCount = zipItems.filter((item) => !item.entry.isDirectory).length;
+      if (zipFileEntryCount > MAX_ZIP_FILE_ENTRIES) {
+        throw new BatchArchiveUploadError(
+          400,
+          `ZIP 内文件条目过多（${zipFileEntryCount} 个，上限 ${MAX_ZIP_FILE_ENTRIES}），请拆分后上传`,
+        );
+      }
       const singleModelFolder = detectSingleModelFolderArchive(
         zipItems.filter((item) => !item.entry.isDirectory).map((item) => item.safeName!),
         acceptedExts,

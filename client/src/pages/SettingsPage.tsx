@@ -308,9 +308,9 @@ const DEFAULT_SETTINGS: SystemSettings = {
   page_size_policy: JSON.stringify(
     {
       selectionDefault: 50,
-      selectionMax: 50000,
+      selectionMax: 1000,
       homeDefault: 20,
-      homeMax: 10000,
+      homeMax: 200,
       homeOption1: 20,
       homeOption2: 40,
       homeOption3: 60,
@@ -2784,9 +2784,9 @@ ${emailShellEnd}`,
 
 const DEFAULT_PAGE_SIZE_POLICY: PageSizePolicy = {
   selectionDefault: 50,
-  selectionMax: 50000,
+  selectionMax: 1000,
   homeDefault: 20,
-  homeMax: 10000,
+  homeMax: 200,
   homeOption1: 20,
   homeOption2: 40,
   homeOption3: 60,
@@ -2972,13 +2972,13 @@ function normalizePageSizePolicyForSave(value: unknown) {
   const normalized: PageSizePolicy = {
     ...policy,
     homeDefault: clampNumber(policy.homeDefault, DEFAULT_PAGE_SIZE_POLICY.homeDefault, 1, 100000),
-    homeMax: clampNumber(policy.homeMax, DEFAULT_PAGE_SIZE_POLICY.homeMax, 1, 100000),
+    homeMax: clampNumber(policy.homeMax, DEFAULT_PAGE_SIZE_POLICY.homeMax, 1, 200), // v6.2.2 与服务端硬顶一致
     homeOption1: homeOptions[0],
     homeOption2: homeOptions[1],
     homeOption3: homeOptions[2],
     homeOption4: homeOptions[3],
     selectionDefault: clampNumber(policy.selectionDefault, DEFAULT_PAGE_SIZE_POLICY.selectionDefault, 1, 100000),
-    selectionMax: clampNumber(policy.selectionMax, DEFAULT_PAGE_SIZE_POLICY.selectionMax, 1, 100000),
+    selectionMax: clampNumber(policy.selectionMax, DEFAULT_PAGE_SIZE_POLICY.selectionMax, 1, 1000), // v6.2.2 与服务端硬顶一致
     selectionAdminRenderBatch: clampNumber(
       policy.selectionAdminRenderBatch,
       DEFAULT_PAGE_SIZE_POLICY.selectionAdminRenderBatch,

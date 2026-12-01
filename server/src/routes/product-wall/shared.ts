@@ -280,7 +280,11 @@ function tagsFromJson(value: unknown, fallbackTitle: string) {
 
 // ── Mappers ─────────────────────────────────────────────────
 
-export function toProductWallItem(row: ProductWallImageRow): ProductWallItem {
+// v6.2.2：公开列表传 { includeReviewMeta: false } 剥离审核字段——
+// uploaderId/reviewedBy/reviewedAt 对匿名访客是内部用户 UUID 泄漏（被拒投稿者
+// 可借此识别审核人身份）；管理端路径保持完整字段不变。
+export function toProductWallItem(row: ProductWallImageRow, opts?: { includeReviewMeta?: boolean }): ProductWallItem {
+  const includeReviewMeta = opts?.includeReviewMeta !== false;
   const previewImage = resolveProductWallPreviewImageUrl(row);
   return {
     id: row.id,
@@ -294,10 +298,10 @@ export function toProductWallItem(row: ProductWallImageRow): ProductWallItem {
     sortOrder: row.sortOrder,
     createdAt: row.createdAt.toISOString(),
     status: normalizeStatus(row.status),
-    uploaderId: row.uploaderId || undefined,
-    reviewedAt: row.reviewedAt?.toISOString(),
-    reviewedBy: row.reviewedById || undefined,
-    rejectReason: row.rejectReason || undefined,
+    uploaderId: includeReviewMeta ? row.uploaderId || undefined : undefined,
+    reviewedAt: includeReviewMeta ? row.reviewedAt?.toISOString() : undefined,
+    reviewedBy: includeReviewMeta ? row.reviewedById || undefined : undefined,
+    rejectReason: includeReviewMeta ? row.rejectReason || undefined : undefined,
   };
 }
 

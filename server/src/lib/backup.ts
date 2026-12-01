@@ -355,6 +355,8 @@ const DB_DUMP_TIMEOUT_MS = 60 * 60_000;
 const DB_RESTORE_TIMEOUT_MS = 60 * 60_000;
 const ARCHIVE_LIST_TIMEOUT_MS = 30 * 60_000;
 const ARCHIVE_EXTRACT_TIMEOUT_MS = 60 * 60_000;
+/** v6.2.2：备份启动前的最小剩余磁盘水位（DB dump + 归档双份的常规余量） */
+const BACKUP_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
 // 读清单需从归档头顺序解压到 manifest 条目（_backup_db 里 database.sql 可能很大），
 // 大库 + 慢盘/低配 CPU 下 5 分钟不够，提到 20 分钟避免误判超时。
 const ARCHIVE_META_TIMEOUT_MS = 20 * 60_000;
@@ -1553,6 +1555,12 @@ async function runBackup(job: BackupJob) {
   try {
     let t: number;
     addLog(job, '开始备份任务...');
+
+    // v6.2.2：备份前磁盘水位断言（恢复侧 assertRestoreHasDiskSpace 早有，备份侧补齐）。
+    // 备份本身写的是 tmp 目录、失败会清理不会留截断文件，但写满盘会连累整站：
+    // pg_dump/tar 中途 ENOSPC 抛错时数据库与静态目录的写入也在同一块盘上一起遭殃。
+    // 底数取 2 GiB——覆盖 DB dump + 归档双份的常规水位；更精细的估算在恢复侧做。
+    assertAvailableDiskSpace(tmpDir, BACKUP_MIN_FREE_BYTES, '备份前磁盘空间不足，已中止备份任务');
 
     // Step 1: pg_dump (0-30%)
     job.stage = 'dumping';
@@ -3119,7 +3127,7 @@ async function runModuleRestoreFromArchive(
       // 1. 快照持久化到 _safety_snapshots/ + 写进行中 marker —— 硬崩（OOM/断电/SIGKILL）后
       //    detectInterruptedRestores 能提供一键回滚入口；临时目录的快照会被清理，这份是保命副本。
       // 2. 此后 TRUNCATE/重建数据表 + 替换资源目录都属于破坏性阶段，禁止中途取消。
-      if (!persistPreRestoreSnapshot(safetySnapshot, job.id)) {
+      if (!(await persistPreRestoreSnapshot(safetySnapshot, job.id))) {
         throw new Error('无法持久化恢复前安全快照，已中止恢复以保障崩溃可恢复性');
       }
       job.destructiveStarted = true;
@@ -3421,7 +3429,7 @@ async function runRestoreFromArchive(
       // 进入破坏性阶段前，把安全快照持久化到 _safety_snapshots/ 并写 marker。
       // 临时目录里的快照会在硬崩后被 cleanupStaleBackupWorkDirs 清掉，这里先复制一份保命。
       // 持久化失败则中止恢复（与「快照创建失败即中止」一致的保守策略）。
-      if (!persistPreRestoreSnapshot(safetySnapshot, job.id)) {
+      if (!(await persistPreRestoreSnapshot(safetySnapshot, job.id))) {
         throw new Error('无法持久化恢复前安全快照，已中止恢复以保障崩溃可恢复性');
       }
 
@@ -5616,6 +5624,27 @@ async function rollbackToSafetySnapshot(
   job: { id?: string; logs?: string[] },
 ): Promise<boolean> {
   if (snapshotPath && existsSync(snapshotPath)) {
+    // v6.2.2：回滚前先校验快照完整性（有 .sha256 侧车时）。截断/坏块的快照直接回滚
+    // 只会中途失败，把库留在半恢复态——校验不过就保留现场等人工处置。
+    const sidecar = `${snapshotPath}.sha256`;
+    if (existsSync(sidecar)) {
+      try {
+        const expected = readFileSync(sidecar, 'utf-8').trim();
+        const actual = await sha256File(snapshotPath);
+        if (actual !== expected) {
+          const preservedPath = preserveSafetySnapshot(snapshotPath, job);
+          addLog(
+            job,
+            `安全快照完整性校验失败（SHA256 不匹配，快照可能已损坏）${preservedPath ? `；原件已保留: ${preservedPath}` : ''}。` +
+              '已停止自动回滚，站点保持在维护模式——请通过完整备份「上传恢复」重建，或人工检查 _safety_snapshots/',
+          );
+          log.error({ snapshotPath }, 'Safety snapshot integrity check failed; refusing auto rollback');
+          return false;
+        }
+      } catch (checkErr: unknown) {
+        log.warn({ err: checkErr, snapshotPath }, 'Failed to verify snapshot sha256; proceeding with rollback');
+      }
+    }
     try {
       addLog(job, '正在回滚到恢复前的安全快照...');
       await resetDatabaseSchema(DB_URL_CLEAN);
@@ -5632,15 +5661,24 @@ async function rollbackToSafetySnapshot(
       clearRestoreInProgressMarker(job.id);
       return true;
     } catch (rollbackErr: unknown) {
+      // v6.2.2：回滚失败不再自动清空数据库。旧行为会把线上库替换成空 schema 让站点
+      // 「看起来正常」，半恢复的库继续接写入会污染人工抢救窗口；现在保留破损现场 +
+      // 维护模式 + 快照原件，管理员可用完整备份「上传恢复」重建（该流程自带
+      // DROP+CREATE，不受破损态影响）。
       const preservedPath = preserveSafetySnapshot(snapshotPath, job);
       const preservedMessage = preservedPath ? `；安全快照已保留: ${preservedPath}` : '';
-      addLog(job, `安全快照回滚失败: ${getErrorMessage(rollbackErr)}${preservedMessage}，尝试恢复空 schema...`);
-      log.error({ err: rollbackErr }, 'Safety snapshot rollback failed');
+      addLog(
+        job,
+        `安全快照回滚失败: ${getErrorMessage(rollbackErr)}${preservedMessage}。` +
+          '已停止自动清库，站点保持在维护模式——请通过完整备份「上传恢复」重建，或人工检查 _safety_snapshots/',
+      );
+      log.error({ err: rollbackErr }, 'Safety snapshot rollback failed; keeping maintenance mode, NOT wiping db');
+      return false;
     }
   } else {
     addLog(job, '未找到可用安全快照，尝试恢复空 schema...');
   }
-  // No snapshot or rollback failed — fall back to clean empty schema
+  // 仅「完全没有快照」时兜底清库（无任何可回滚凭据，空 schema 是唯一一致起点）
   await recoverDatabaseToCleanSchema();
   return false;
 }
@@ -5672,6 +5710,8 @@ interface RestoreInProgressMarker {
   jobId: string;
   durableSnapshot: string;
   startedAt: string;
+  /** v6.2.2：持久快照的 SHA256（同时写 `<快照>.sha256` 侧车文件），回滚前据此校验完整性 */
+  sha256?: string;
 }
 
 function restoreInProgressMarkerPath(jobId: string | undefined): string {
@@ -5679,18 +5719,24 @@ function restoreInProgressMarkerPath(jobId: string | undefined): string {
   return join(SAFETY_SNAPSHOT_DIR, `${RESTORE_IN_PROGRESS_MARKER_PREFIX}${safeJobId}.json`);
 }
 
-// 进入破坏性阶段前调用：把安全快照持久化一份 + 写 marker。返回持久快照路径；失败返回 null。
-function persistPreRestoreSnapshot(snapshotPath: string, jobId: string | undefined): string | null {
+// 进入破坏性阶段前调用：把安全快照持久化一份 + 写 marker（含 SHA256 侧车）。
+// 返回持久快照路径；失败返回 null。
+async function persistPreRestoreSnapshot(snapshotPath: string, jobId: string | undefined): Promise<string | null> {
   if (!snapshotPath || !existsSync(snapshotPath)) return null;
   try {
     mkdirSync(SAFETY_SNAPSHOT_DIR, { recursive: true });
     const safeJobId = (jobId || 'restore').replace(/[^a-zA-Z0-9_-]/g, '_');
     const durableSnapshot = join(SAFETY_SNAPSHOT_DIR, `${safeJobId}_${Date.now()}_pre_restore.sql`);
     copyFileSync(snapshotPath, durableSnapshot);
+    // v6.2.2：快照此前无任何完整性凭据——磁盘坏块/截断的快照要到回滚失败时才暴露。
+    // 落盘即算 SHA256（侧车文件 + marker 双记录），回滚前先校验，校验不过不自动动库。
+    const digest = await sha256File(durableSnapshot);
+    writeFileSync(`${durableSnapshot}.sha256`, `${digest}\n`, 'utf-8');
     const marker: RestoreInProgressMarker = {
       jobId: jobId || '',
       durableSnapshot,
       startedAt: new Date().toISOString(),
+      sha256: digest,
     };
     writeFileSync(restoreInProgressMarkerPath(jobId), JSON.stringify(marker, null, 2));
     log.warn({ jobId, durableSnapshot }, 'Pre-restore safety snapshot persisted (destructive phase starting)');
@@ -5763,7 +5809,17 @@ export function detectInterruptedRestores(): InterruptedRestoreInfo[] {
           });
         }
       } catch {
-        /* ignore corrupt marker */
+        // v6.2.2：marker 文件存在但内容损坏不能再静默忽略——它说明有一次恢复的
+        // 破坏性阶段开始过且从未正常收尾。作为损坏条目上报（无快照路径可回滚，
+        // 提示人工检查 _safety_snapshots/ 里的 *_pre_restore.sql）。
+        log.error({ markerPath }, 'Corrupt restore-in-progress marker detected (not silently ignored)');
+        results.push({
+          jobId: `corrupt-marker:${entry.name}`,
+          durableSnapshot: '',
+          startedAt: '',
+          markerPath,
+          leftoverRestoreBackupDirs: leftoverDirs,
+        });
       }
     }
     // marker 已清（DB 导入成功后旧版本会在文件阶段前清掉）但文件替换阶段硬中断：
@@ -5919,7 +5975,8 @@ export async function performInterruptedRestoreRecovery(
     if (!ok) {
       return {
         ok: false,
-        message: '回滚失败，已尝试恢复空 schema；请检查日志，保留的快照见 _safety_snapshots/',
+        message:
+          '回滚失败：已保留安全快照与现场，站点保持在维护模式（不会自动清库）；请通过完整备份「上传恢复」重建，或人工检查 _safety_snapshots/',
       };
     }
     clearRestoreInProgressMarkerBySnapshot(durableSnapshot);

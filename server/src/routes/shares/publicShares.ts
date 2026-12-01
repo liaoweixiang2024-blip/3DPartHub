@@ -14,6 +14,7 @@ import { getAllSettings, getSetting } from '../../lib/settings.js';
 import { withAssetVersion } from '../../services/gltfAsset.js';
 import { resolveDbModelDownloadTarget } from '../../services/modelDownloadTarget.js';
 import { asSingleString, hasShareAccess, SHARE_ACCESS_TOKEN_TTL_MS } from './common.js';
+import { getInvisibleCategoryIdsForRequest } from '../../services/categoryAccess.js';
 import { MODEL_STATUS } from '../../services/modelStatus.js';
 
 type ShareInfoCache = {
@@ -25,6 +26,7 @@ type ShareInfoCache = {
   expiresAt: Date | null;
   id: string;
   model: {
+    categoryId: string | null;
     description: string | null;
     drawings: Array<{ id: string; name: string; size: number | null }>;
     format: string;
@@ -42,6 +44,19 @@ type ShareInfoCache = {
   } | null;
   modelId: string;
 };
+
+// v6.2.2：分享 token 不再是分类权限的永久公开旁路。创建侧早已校验「当前用户看得见
+// 该模型才能创建分享」，但模型事后移入受限分类 / 分类权限收紧时，旧 token 仍可匿名
+// 拉走全量内容。现在公开侧每个端点都按「当前请求者的不可见分类集合」复核一次，
+// 不可见 → 404，与站内列表/详情口径一致（模型下架 404 的既有行为同款）。
+async function shareModelInvisibleForRequest(
+  req: Request,
+  modelCategoryId: string | null | undefined,
+): Promise<boolean> {
+  if (!modelCategoryId) return false;
+  const invisible = await getInvisibleCategoryIdsForRequest(req);
+  return invisible.has(modelCategoryId);
+}
 
 // 与 model-drawings.ts 的 resolveDrawingPath 同逻辑：把 drawingUrl 限制在 static/drawings 内。
 function resolveDrawingPath(modelId: string, drawingUrl?: string | null): string | null {
@@ -70,8 +85,9 @@ export function createPublicSharesRouter() {
 
     const detailTtl = resolveCacheTtl((await getAllSettings()).cache_model_detail_ttl_seconds, TTL.MODEL_DETAIL);
     // v2: 响应新增 drawings 数组（旧缓存无该字段，避免 TTL 窗口内丢图纸）
+    // v3: model 新增 categoryId（v6.2.2 公开侧分类可见性复核需要；v2 缓存无该字段）
     const { value: shareRaw } = await cacheGetOrSet<ShareInfoCache | null>(
-      `cache:share:info:v2:${token}`,
+      `cache:share:info:v3:${token}`,
       detailTtl,
       async () => {
         const result = await prisma.shareLink.findUnique({
@@ -92,6 +108,7 @@ export function createPublicSharesRouter() {
             where: { id: result.modelId },
             select: {
               id: true,
+              categoryId: true,
               name: true,
               originalName: true,
               format: true,
@@ -128,7 +145,7 @@ export function createPublicSharesRouter() {
     }
 
     if (!share.model) {
-      await cacheDel(`cache:share:info:v2:${token}`);
+      await cacheDel(`cache:share:info:v3:${token}`);
       res.status(404).json({ detail: '分享的模型已被删除' });
       return;
     }
@@ -136,8 +153,14 @@ export function createPublicSharesRouter() {
     // 模型被删除/下架/转换中：与详情页口径一致（非 COMPLETED 对外不可见），
     // 分享旁路不得继续暴露其元数据；缓存里带着旧状态也要即刻驱逐
     if (share.model.status !== MODEL_STATUS.COMPLETED) {
-      await cacheDel(`cache:share:info:v2:${token}`);
+      await cacheDel(`cache:share:info:v3:${token}`);
       res.status(404).json({ detail: '分享的模型已下架' });
+      return;
+    }
+
+    // v6.2.2：分类权限收紧/模型改入受限分类后，旧分享 token 对当前请求者立即失效
+    if (await shareModelInvisibleForRequest(req, share.model.categoryId)) {
+      res.status(404).json({ detail: '分享的模型不可用' });
       return;
     }
 
@@ -198,6 +221,17 @@ export function createPublicSharesRouter() {
 
     const share = await prisma.shareLink.findUnique({ where: { token } });
     if (!share) {
+      res.status(404).json({ detail: '分享链接不存在' });
+      return;
+    }
+
+    // v6.2.2：模型已删或对当前请求者不可见（分类权限收紧）时，验证接口同口径 404，
+    // 不再对已失效分享继续放行密码爆破尝试
+    const verifyModel = await prisma.model.findUnique({
+      where: { id: share.modelId },
+      select: { categoryId: true },
+    });
+    if (!verifyModel || (await shareModelInvisibleForRequest(req, verifyModel.categoryId))) {
       res.status(404).json({ detail: '分享链接不存在' });
       return;
     }
@@ -274,6 +308,7 @@ export function createPublicSharesRouter() {
       where: { id: share.modelId },
       select: {
         id: true,
+        categoryId: true,
         name: true,
         originalName: true,
         updatedAt: true,
@@ -282,6 +317,12 @@ export function createPublicSharesRouter() {
     });
     if (!model || model.status !== MODEL_STATUS.COMPLETED) {
       res.status(404).json({ detail: '分享的模型已被删除或下架' });
+      return;
+    }
+
+    // v6.2.2：分类可见性复核（与 /info 同口径）
+    if (await shareModelInvisibleForRequest(req, model.categoryId)) {
+      res.status(404).json({ detail: '分享的模型不可用' });
       return;
     }
 
@@ -357,11 +398,17 @@ export function createPublicSharesRouter() {
 
     const model = await prisma.model.findUnique({
       where: { id: share.modelId },
-      select: { id: true, gltfUrl: true, status: true },
+      select: { id: true, categoryId: true, gltfUrl: true, status: true },
     });
 
     // 非 COMPLETED（软删除/下架/转换中）不得经分享链接取预览文件
     if (!model || model.status !== MODEL_STATUS.COMPLETED) {
+      res.status(404).json({ detail: '模型文件不存在' });
+      return;
+    }
+
+    // v6.2.2：分类可见性复核（与 /info 同口径）
+    if (await shareModelInvisibleForRequest(req, model.categoryId)) {
       res.status(404).json({ detail: '模型文件不存在' });
       return;
     }
@@ -461,6 +508,12 @@ export function createPublicSharesRouter() {
       return;
     }
 
+    // v6.2.2：分类可见性复核（与 /info 同口径）——受限分类模型的旧分享链接立即失效
+    if (await shareModelInvisibleForRequest(req, model.categoryId)) {
+      res.status(404).json({ detail: '分享的模型不可用' });
+      return;
+    }
+
     const target = resolveDbModelDownloadTarget(model, 'original') || resolveDbModelDownloadTarget(model);
     if (!target || !existsSync(target.filePath)) {
       res.status(404).json({ detail: '文件不存在' });
@@ -490,8 +543,8 @@ export function createPublicSharesRouter() {
     }
 
     // Invalidate the cached share info so the remaining-download count stays accurate.
-    // 注意 key 带 v2 前缀（写入是 cache:share:info:v2:...，历史上曾漏写 v2 导致余量长期显示旧值）
-    await cacheDel(`cache:share:info:v2:${token}`);
+    // 注意 key 带 v3 前缀（写入是 cache:share:info:v3:...，历史上曾漏写版本号导致余量长期显示旧值）
+    await cacheDel(`cache:share:info:v3:${token}`);
 
     // 分享下载同样计入全局统计：写下载事件流水 + 递增模型下载次数。
     // 统计失败不阻断下载本身（上方限额计数已独立完成）。

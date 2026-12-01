@@ -386,13 +386,13 @@ function mergeNewNavItems(custom: NavItemConfig[], defaults: NavItemConfig[]): N
 export function getBusinessConfig(settings: Partial<SystemSettings> = getPublicSettingsSnapshot()) {
   const pageSizePolicy = {
     homeDefault: 20,
-    homeMax: 10000,
+    homeMax: 200,
     homeOption1: 20,
     homeOption2: 40,
     homeOption3: 60,
     homeOption4: 120,
     selectionDefault: 50,
-    selectionMax: 50000,
+    selectionMax: 1000,
     selectionAdminRenderBatch: 120,
     selectionGeneratePreviewPageSize: 50,
     inquiryAdminDefault: 20,

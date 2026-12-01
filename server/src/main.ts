@@ -102,6 +102,22 @@ app.use(
 // 伪造 X-Forwarded-For 为每个请求换个 req.ip，绕过全部按 IP 的限流与锁定
 const TRUST_PROXY_RAW = process.env.TRUST_PROXY ?? '';
 const trustProxyHops = /^\d+$/.test(TRUST_PROXY_RAW) ? Number(TRUST_PROXY_RAW) : 1;
+// v6.2.2：配置校验告警。每多信一跳都必须对应一台真实前置代理；跳数配错时
+// 伪造 X-Forwarded-For 可绕过全部按 IP 的限流/登录锁定（配多是伪造面，配少是
+// 同出口 IP 连坐 429）。此前非数字值静默回落 1，错配完全无感知。
+if (TRUST_PROXY_RAW && !/^\d+$/.test(TRUST_PROXY_RAW)) {
+  logger.warn(
+    { value: TRUST_PROXY_RAW },
+    `TRUST_PROXY 配置无效（应为数字跳数），已回落为 1。请检查 .env / compose 环境——` +
+      '生产链路（宝塔nginx→web容器nginx→api）应为 2',
+  );
+} else if (trustProxyHops > 2) {
+  logger.warn(
+    { hops: trustProxyHops },
+    `TRUST_PROXY=${trustProxyHops} 超过已知生产链路跳数（2）。每多信一跳必须对应一台真实前置代理，` +
+      '否则攻击者可伪造 X-Forwarded-For 绕过按 IP 的限流与登录锁定；请确认这不是误配',
+  );
+}
 app.set('trust proxy', trustProxyHops === 0 ? false : trustProxyHops);
 
 // Response compression (filter out small responses already compressed by nginx)

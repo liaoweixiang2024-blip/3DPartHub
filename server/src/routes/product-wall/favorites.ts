@@ -51,7 +51,7 @@ export function createFavoriteRouter() {
       const items = imageIds
         .map((id) => byId.get(id))
         .filter((row) => row != null)
-        .map(toProductWallItem);
+        .map((row) => toProductWallItem(row, { includeReviewMeta: false }));
       res.json({ items, total, page, page_size: pageSize });
     } catch (err) {
       next(err);

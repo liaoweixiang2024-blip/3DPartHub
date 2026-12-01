@@ -11,7 +11,7 @@ import { redis } from '../lib/cache.js';
 import { config } from '../lib/config.js';
 import { normalizeUploadFilename } from '../lib/filenameEncoding.js';
 import { logger } from '../lib/logger.js';
-import { conversionQueueConfig } from '../lib/queue.js';
+import { conversionChildHeapLimitMb, conversionQueueConfig } from '../lib/queue.js';
 import { UPLOAD_REQUEST_TIMEOUT_MS } from '../lib/uploadLimits.js';
 import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
 import { tempPreviewUploadLimiter } from '../middleware/security.js';
@@ -230,7 +230,7 @@ async function releaseTempPreviewConversion(ownerKey: string) {
   }
 }
 
-async function removeTempPreviewSlot(ownerKey: string, sessionId: string): Promise<'ok' | 'forbidden'> {
+async function removeTempPreviewSlot(ownerKey: string, sessionId: string): Promise<'ok' | 'forbidden' | 'error'> {
   try {
     const result = await redis.eval(
       `
@@ -252,8 +252,11 @@ async function removeTempPreviewSlot(ownerKey: string, sessionId: string): Promi
     );
     return result === 'forbidden' ? 'forbidden' : 'ok';
   } catch (err) {
+    // v6.2.2：Redis 异常时 fail-closed。此处返回 'ok' 会让删除端点跳过属主校验直接
+    // rmSync（静态读取侧的属主校验一直是 fail-closed，删除侧此前不对称）——
+    // UUID 熵高使实际可利用性低，但口径应当一致：存储异常就拒绝操作。
     logger.warn({ err }, 'Failed to remove temp preview guard record');
-    return 'ok';
+    return 'error';
   }
 }
 
@@ -289,7 +292,10 @@ function runTempConversion(payload: TempConversionPayload): Promise<GltfAsset> {
   return new Promise((resolvePromise, reject) => {
     const child = fork(conversionRunnerPath, [], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      execArgv: process.execArgv,
+      // v6.2.2：与 conversionWorker 对齐——畸形/高复杂度 STEP 解析可能撑爆堆内存，
+      // 不设上限时一个登录用户即可反复投喂文件挤占整个容器内存（常规转换 worker
+      // 一直有此限制，此处此前只继承了 process.execArgv）
+      execArgv: [...process.execArgv, `--max-old-space-size=${conversionChildHeapLimitMb()}`],
     });
     let settled = false;
     let timeoutError: Error | null = null;
@@ -506,6 +512,10 @@ router.delete('/api/temp-preview/:id', authMiddleware, async (req: AuthRequest, 
     const guardResult = await removeTempPreviewSlot(ownerKey, id);
     if (guardResult === 'forbidden') {
       res.status(404).json({ detail: '临时预览记录不存在或已失效' });
+      return;
+    }
+    if (guardResult === 'error') {
+      res.status(503).json({ detail: '存储服务异常，请稍后重试' });
       return;
     }
     const uploadDir = safeTempPath(tempUploadRoot, id);

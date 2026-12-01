@@ -350,13 +350,13 @@ export const DEFAULT_SELECTION_THREAD_PRIORITY: Record<string, number> = {
 
 export const DEFAULT_PAGE_SIZE_POLICY = {
   homeDefault: 20,
-  homeMax: 10000,
+  homeMax: 200,
   homeOption1: 20,
   homeOption2: 40,
   homeOption3: 60,
   homeOption4: 120,
   selectionDefault: 50,
-  selectionMax: 50000,
+  selectionMax: 1000,
   selectionAdminRenderBatch: 120,
   selectionGeneratePreviewPageSize: 50,
   inquiryAdminDefault: 20,
@@ -453,10 +453,30 @@ export async function getBusinessConfig() {
       ...DEFAULT_SELECTION_THREAD_PRIORITY,
       ...jsonSetting<Record<string, number>>(all.selection_thread_priority, {}),
     },
-    pageSizePolicy: {
+    pageSizePolicy: clampPageSizePolicy({
       ...DEFAULT_PAGE_SIZE_POLICY,
       ...jsonSetting<Partial<typeof DEFAULT_PAGE_SIZE_POLICY>>(all.page_size_policy, {}),
-    },
+    }),
+  };
+}
+
+/**
+ * v6.2.2：分页上限硬顶。旧默认 homeMax=10000 / selectionMax=50000（且可能已持久化进
+ * page_size_policy 设置）允许匿名一次拉走全库模型元数据（选型 filter 单响应可达 5 万条，
+ * 拖库 + 带宽放大）。站内合法最大单页是选型后台渲染批次 120，硬顶取其上方整数档：
+ * 模型列表 200、选型 1000。管理端在硬顶内调小有效，调大无效（静默截到硬顶）。
+ */
+const PAGE_SIZE_HARD_CEILINGS = { homeMax: 200, selectionMax: 1000 } as const;
+
+function clampPageSizePolicy(policy: typeof DEFAULT_PAGE_SIZE_POLICY): typeof DEFAULT_PAGE_SIZE_POLICY {
+  const clampCeiling = (value: number, ceiling: number): number => {
+    const parsed = Math.floor(Number(value));
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, ceiling) : ceiling;
+  };
+  return {
+    ...policy,
+    homeMax: clampCeiling(policy.homeMax, PAGE_SIZE_HARD_CEILINGS.homeMax),
+    selectionMax: clampCeiling(policy.selectionMax, PAGE_SIZE_HARD_CEILINGS.selectionMax),
   };
 }
 

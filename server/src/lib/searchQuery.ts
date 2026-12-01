@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export const MAX_SEARCH_LENGTH = 200;
 export const MAX_SEARCH_TERMS = 12;
-export const MAX_MODEL_PAGE_SIZE = 10000;
+export const MAX_MODEL_PAGE_SIZE = 200;
 export const MAX_MODEL_PAGE = 1000;
 
 const CONTROL_CHARS = /[\u0000-\u001F\u007F]/g;

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import {
   verifyCaptcha,
@@ -74,7 +74,9 @@ export function createPasswordResetRouter() {
 
     // Per-email cooldown.
     const cooldownSeconds = Math.max(10, RATE_COOLDOWN_SECONDS);
-    const allowed = await checkRateLimit(`pwreset_rate:${normalizedEmail}`, cooldownSeconds);
+    // v6.2.2：邮箱经 SHA256（取前 24 hex）再进 Redis key 名（与 session.ts 登录失败计数同款）
+    const rateKey = `pwreset_rate:${createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 24)}`;
+    const allowed = await checkRateLimit(rateKey, cooldownSeconds);
     if (!allowed) {
       res.status(429).json({ detail: `请求太频繁，请${cooldownSeconds}秒后重试` });
       return;

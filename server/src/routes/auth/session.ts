@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { cacheGet, redis } from '../../lib/cache.js';
 import { generateCaptcha, verifyCaptcha, checkRateLimit, storeEmailCode, verifyEmailCode } from '../../lib/captcha.js';
@@ -30,6 +30,12 @@ import { clearAuthCookies, readCookie, REFRESH_COOKIE, setAuthCookies } from './
 
 const DUMMY_HASH = '$2a$12$LiVmGbGyGZkP1WQOB7SXOOJ7JqBhDmuOg2WjFwvCSCmXFGpOFHHze';
 const LOGIN_FAIL_PREFIX = 'login_fail:';
+// v6.2.2：邮箱经 SHA256（取前 24 hex）再进 Redis key 名——此前原文直拼，邮箱是
+// 用户可控字符串，key 名卫生与命名空间隔离都更好（计数语义不变，迁移即清零，无感）
+function loginFailKey(email: string): string {
+  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 24);
+  return `${LOGIN_FAIL_PREFIX}${digest}`;
+}
 /** 同一邮箱失败 ≥ 此值后要求图形验证码（不锁号）：真用户输对验证码仍可登录，
  *  陌生人知道邮箱恶意输错密码锁不死账号，只会让该邮箱登录多一步验证码 */
 const LOGIN_CAPTCHA_AFTER_FAILS = 5;
@@ -54,18 +60,18 @@ function isValidEmail(email: string): boolean {
 }
 
 async function recordLoginFailure(email: string): Promise<number> {
-  const key = `${LOGIN_FAIL_PREFIX}${email.toLowerCase()}`;
+  const key = loginFailKey(email);
   const fails = await redis.incr(key);
   if (fails === 1) await redis.expire(key, LOGIN_LOCK_SECONDS);
   return fails;
 }
 
 async function clearLoginFailures(email: string): Promise<void> {
-  await redis.del(`${LOGIN_FAIL_PREFIX}${email.toLowerCase()}`);
+  await redis.del(loginFailKey(email));
 }
 
 async function getLoginFailureCount(email: string): Promise<number> {
-  const val = await redis.get(`${LOGIN_FAIL_PREFIX}${email.toLowerCase()}`);
+  const val = await redis.get(loginFailKey(email));
   return Number(val) || 0;
 }
 

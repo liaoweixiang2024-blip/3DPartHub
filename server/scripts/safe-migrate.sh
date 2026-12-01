@@ -50,30 +50,35 @@ create_snapshot() {
   fi
 
   info "Creating database snapshot before '$label'..."
+  # v6.2.2：先写 .tmp 再 mv（原子替换）+ 校验 pg_dump 头。此前直接重定向到最终路径，
+  # 断电/中断会留下截断的假快照，而下一次迁移出问题时拿它恢复会二次丢数据。
+  local tmp_snapshot="${snapshot_file}.tmp"
   if [ -n "$container" ]; then
-    docker exec "$container" pg_dump -U modeluser -d 3dparthub --no-owner --no-privileges > "$snapshot_file" 2>/dev/null
+    docker exec "$container" pg_dump -U modeluser -d 3dparthub --no-owner --no-privileges > "$tmp_snapshot" 2>/dev/null
   elif command -v pg_dump &>/dev/null; then
     source "$PROJECT_DIR/.env" 2>/dev/null || true
-    pg_dump "${DATABASE_URL:-postgresql://modeluser:modelpass@localhost:5433/3dparthub}" --no-owner --no-privileges > "$snapshot_file" 2>/dev/null
+    pg_dump "${DATABASE_URL:-postgresql://modeluser:modelpass@localhost:5433/3dparthub}" --no-owner --no-privileges > "$tmp_snapshot" 2>/dev/null
   else
     warn "pg_dump not available, skipping snapshot"
+    rm -f "$tmp_snapshot"
     return
   fi
 
-  if [ -s "$snapshot_file" ]; then
+  # 非空 + 头部含 pg_dump 标识才算可用快照（-s 只防空文件，防不了截断）
+  if [ -s "$tmp_snapshot" ] && head -c 512 "$tmp_snapshot" | grep -q 'PostgreSQL database dump'; then
+    mv -f "$tmp_snapshot" "$snapshot_file"
     local size=$(du -h "$snapshot_file" | cut -f1)
     ok "Snapshot saved: $snapshot_file ($size)"
 
-    # Clean up snapshots older than 7 days
-    find "$SNAPSHOT_DIR" -name "pre_*.sql" -mtime +7 -delete 2>/dev/null || true
+    # Clean up snapshots older than 7 days（顺带清理中断残留的 .tmp）
+    find "$SNAPSHOT_DIR" -name "pre_*.sql*" -mtime +7 -delete 2>/dev/null || true
     # Keep max 20 snapshots
     local count=$(ls -1 "$SNAPSHOT_DIR"/pre_*.sql 2>/dev/null | wc -l)
     if [ "$count" -gt 20 ]; then
       ls -1t "$SNAPSHOT_DIR"/pre_*.sql | tail -n +21 | xargs rm -f 2>/dev/null || true
     fi
   else
-    warn "Snapshot creation failed (empty file)"
-    rm -f "$snapshot_file"
+    warn "Snapshot creation failed (empty/invalid, kept as .tmp for inspection)"
   fi
 }
 

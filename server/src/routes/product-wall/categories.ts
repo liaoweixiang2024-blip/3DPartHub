@@ -72,7 +72,12 @@ export function createCategoryRouter() {
           prisma.productWallImage.count({ where }),
         ]);
         queueProductWallPreviewBackfill(rows);
-        return { items: rows.map(toProductWallItem), total, page, page_size: pageSize };
+        return {
+          items: rows.map((r) => toProductWallItem(r, { includeReviewMeta: false })),
+          total,
+          page,
+          page_size: pageSize,
+        };
       });
       res.set('Cache-Control', 'public, max-age=60');
       res.json(data);
@@ -150,7 +155,7 @@ export function createCategoryRouter() {
         counts.all += group._count._all;
       }
       if (status !== 'trash') queueProductWallPreviewBackfill(rows);
-      res.json({ items: rows.map(toProductWallItem), total, page, page_size: pageSize, counts });
+      res.json({ items: rows.map((row) => toProductWallItem(row)), total, page, page_size: pageSize, counts });
     } catch (err) {
       next(err);
     }
