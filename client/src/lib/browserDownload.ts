@@ -32,13 +32,30 @@ function isAndroidLikeBrowser() {
   return /Android/i.test(navigator.userAgent || '') && isMobileLikeBrowser();
 }
 
-/** 安卓厂商浏览器（UC 实测）对「程序化 <a download> 指向远端附件 URL」会走自己的
- *  「打开/预览」管线：.step 等 CAD 扩展名直接弹「打开失败 UC不支持打开该文件」且
- *  不落盘下载列表（PDF 这类它认识的类型则正常弹下载框）。改为页内 fetch 完整文件
- *  后以本地 blob 交付——本地文件不触发远端文件类型探测；顺带获得断点续传能力，
- *  提升跨洋抖动链路下的下载存活率。微信已有专属 blob 分支，不重复计入。 */
-export function shouldUseAndroidBlobDownload() {
-  return isAndroidLikeBrowser() && !isWeChatBrowser();
+/** UC 系浏览器（UCBrowser/UCWeb/夸克，安卓与 iOS 双端，UA 带品牌标识）。
+ *  其文件处理管线对陌生扩展名（.step 等 CAD 格式）一律弹「打开失败 UC不支持打开
+ *  该文件」且不落盘——安卓拦远端 URL 与本地 blob 交付；iOS 拦 <a download>，
+ *  且把 WebKit 内嵌 PDF 渲染也关了（图纸查看直接白屏，尽管内核本可渲染）。 */
+export function isUcLikeBrowser() {
+  return /UCBrowser|UCWeb|Quark/i.test(navigator.userAgent || '');
+}
+
+function isIosUcLikeBrowser() {
+  return isIosLikeDevice() && isUcLikeBrowser();
+}
+
+/** 需要 pdf.js 站内查看器的平台：安卓全量 + iOS 上的 UC 系（其 WebKit 的
+ *  内嵌 PDF 被浏览器自己关掉了）。Safari/Chrome iOS 与桌面原生渲染正常。 */
+export function needsInAppPdfViewer() {
+  return isAndroidLikeBrowser() || isIosUcLikeBrowser();
+}
+
+/** 厂商浏览器的「页内取流 + 系统分享面板交付」下载模式：安卓全量（厂商下载器
+ *  对附件 URL 各有各的坑，页内取流顺带获得 Range 断点续传，跨洋抖动链路存活率高）
+ *  + iOS UC 系（其下载器拒收陌生扩展名）。微信已有专属 blob 分支，不重复计入；
+ *  桌面与 iOS Safari/Chrome 维持浏览器原生下载。 */
+export function shouldUseVendorBlobDownload() {
+  return (isAndroidLikeBrowser() || isIosUcLikeBrowser()) && !isWeChatBrowser();
 }
 
 function shouldIsolateDownloadNavigation() {
@@ -58,7 +75,7 @@ function shouldUseBlobDownloadNavigation() {
     shouldIsolateDownloadNavigation() ||
     shouldUseShareTargetDownload() ||
     (isWeChatBrowser() && isMobileLikeBrowser()) ||
-    shouldUseAndroidBlobDownload()
+    shouldUseVendorBlobDownload()
   );
 }
 
@@ -159,7 +176,7 @@ function closePreparedWindow(win: PreparedDownloadWindow) {
 }
 
 function openPreparedDownloadWindow(): PreparedDownloadWindow {
-  if (!shouldIsolateDownloadNavigation() && !shouldUseShareTargetDownload() && !shouldUseAndroidBlobDownload()) {
+  if (!shouldIsolateDownloadNavigation() && !shouldUseShareTargetDownload() && !shouldUseVendorBlobDownload()) {
     return null;
   }
   const win = window.open('', '_blank');
@@ -612,7 +629,7 @@ export function openBrowserDocument(href: string, options: BrowserDocumentOption
 
   // 安卓 PDF 分流：厂商内核渲染不了 inline PDF（白屏），改开站内 pdf.js 查看器。
   // 短令牌 URL 自包含访问控制，viewer 页只收同源地址；iOS/桌面内核原生可渲染，维持直开零回归。
-  if (options.pdf && isAndroidLikeBrowser()) {
+  if (options.pdf && needsInAppPdfViewer()) {
     const viewerUrl = `/pdf-viewer?url=${encodeURIComponent(href)}&title=${encodeURIComponent(options.title || '')}`;
     const preparedWindow = options.preparedWindow;
     if (preparedWindow && !preparedWindow.closed) {

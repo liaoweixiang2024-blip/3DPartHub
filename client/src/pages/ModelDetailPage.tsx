@@ -10,6 +10,7 @@ import {
   isDownloadAuthRequiredError,
   openModelDrawing,
 } from '../api/downloads';
+import { isUcLikeBrowser } from '../lib/browserDownload';
 import { modelApi, type DrawingRef, type PaginatedModelListPage } from '../api/models';
 import { updateSettings } from '../api/settings';
 import CadViewerPanel from '../components/3d/CadViewerPanel';
@@ -175,9 +176,10 @@ export default function ModelDetailPage() {
     async (modelId: string, format?: string) => {
       try {
         await downloadModelFile(modelId, format || 'original');
-        // 安卓厂商浏览器（UC 等）下载完成后会尝试自动「打开」文件，遇到 STEP 这类
-        // CAD 格式就报「打开失败」——文件其实已在下载目录，提示用户可忽略
-        if (/Android/i.test(navigator.userAgent || '')) {
+        // 安卓厂商浏览器下载完成后会尝试自动「打开」文件，遇到 STEP 这类 CAD 格式
+        // 就报「打开失败」——文件其实已在下载目录，提示用户可忽略。
+        // UC 系双端走分享卡交付（卡片自带指引文案），不发这条。
+        if (/Android/i.test(navigator.userAgent || '') && !isUcLikeBrowser()) {
           toast(t('browserDownload.stepFileHint'), 'info', 6000);
         }
       } catch (error) {

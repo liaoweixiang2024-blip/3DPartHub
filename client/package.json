@@ -1,7 +1,7 @@
 {
   "name": "3dparthub-client",
   "private": true,
-  "version": "6.2.4",
+  "version": "6.2.5",
   "type": "module",
   "browserslist": [
     "Edge >= 100",

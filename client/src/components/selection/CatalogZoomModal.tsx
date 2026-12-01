@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   cancelPreparedBrowserDownload,
   downloadBrowserFile,
+  needsInAppPdfViewer,
   openDocumentUrl,
   prepareBrowserDownload,
 } from '../../lib/browserDownload';
@@ -14,11 +15,9 @@ const MAX_SCALE = 8;
 const WHEEL_FACTOR = 1.2;
 const DOUBLE_TAP_SCALE = 2.5;
 
-// 安卓厂商内核渲染不了 iframe 内嵌 PDF（白屏），改用站内 pdf.js 渲染；
-// lazy 引用保证 pdfjs-dist 大依赖（~350KB gzip）只在真正用到时加载
+// 安卓全量 + iOS UC 系渲染不了内嵌 PDF（安卓无 PDF 内核；iOS UC 关掉了 WebKit 的
+// PDF 渲染），改用站内 pdf.js 渲染；lazy 引用保证 pdfjs-dist 只在真正用到时加载
 const PdfCanvas = lazy(() => import('../shared/PdfCanvas'));
-
-const isAndroidLikeBrowser = () => /Android/i.test(navigator.userAgent || '');
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -364,7 +363,7 @@ export function CatalogZoomModal({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-container-lowest p-2 sm:p-4">
-            {isAndroidLikeBrowser() ? (
+            {needsInAppPdfViewer() ? (
               <Suspense
                 fallback={
                   <div className="flex h-full min-h-[60dvh] w-full items-center justify-center">

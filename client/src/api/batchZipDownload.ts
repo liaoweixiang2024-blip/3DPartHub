@@ -4,7 +4,7 @@ import {
   downloadBrowserBlob,
   downloadBrowserPostFile,
   prepareBrowserDownload,
-  shouldUseAndroidBlobDownload,
+  shouldUseVendorBlobDownload,
   shouldUseIsolatedBrowserDownload,
 } from '../lib/browserDownload';
 import { getAccessToken, useAuthStore } from '../stores/useAuthStore';
@@ -184,7 +184,7 @@ export async function downloadBatchZip({
     const fileCount = Math.max(1, Math.floor(Number(checked?.fileCount) || fallbackFileCount));
 
     await waitForBrowserPaint();
-    if (shouldUseIsolatedBrowserDownload() || shouldUseAndroidBlobDownload()) {
+    if (shouldUseIsolatedBrowserDownload() || shouldUseVendorBlobDownload()) {
       await downloadBrowserPostFile(activeUrl, JSON.stringify(activeFields), {
         preparedWindow,
         headers: buildHeaders(),
