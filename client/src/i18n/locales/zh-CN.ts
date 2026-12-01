@@ -157,7 +157,7 @@ export const zhCN: { translation: TranslationMap } = {
       models: '模型库',
       my: '我的',
       myInquiries: '我的询价',
-      myInvites: '我的邀请码',
+      myInvites: '我的邀请',
       myShares: '我的分享',
       myTickets: '我的工单',
       categoryNav: '系统选型',

@@ -455,7 +455,7 @@ export const zhCNAdmin: TranslationMap = {
       '恢复操作在数据写入阶段被强制中断（服务器重启/断电/OOM）。系统已自动保留恢复前的数据库快照，可一键回滚；普通用户在处理完成前会看到维护页。',
     interruptedRestoreTitle: '检测到被中断的恢复任务，数据库可能不完整',
     inviteCodeDesc:
-      '开启后被授权用户可在「我的邀请码」生成一次性邀请码 / 链接；新用户注册必须填写有效邀请码。关闭则完全开放注册',
+      '开启后被授权用户可在「我的邀请」生成一次性邀请码 / 链接；新用户注册必须填写有效邀请码。关闭则完全开放注册',
     inviteCodeRegistration: '邀请码注册',
     inviteHoldingLimit: '邀请码待使用上限',
     inviteHoldingLimitDesc: '每个被授权用户最多持有的待使用（未使用）邀请码数量，超出需先吊销；0 表示不限',
