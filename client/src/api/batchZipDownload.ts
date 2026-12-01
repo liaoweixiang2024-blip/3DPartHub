@@ -184,7 +184,7 @@ export async function downloadBatchZip({
     const fileCount = Math.max(1, Math.floor(Number(checked?.fileCount) || fallbackFileCount));
 
     await waitForBrowserPaint();
-    if (shouldUseIsolatedBrowserDownload() || shouldUseVendorBlobDownload()) {
+    if (shouldUseIsolatedBrowserDownload() || shouldUseVendorBlobDownload(fallbackFileName)) {
       await downloadBrowserPostFile(activeUrl, JSON.stringify(activeFields), {
         preparedWindow,
         headers: buildHeaders(),

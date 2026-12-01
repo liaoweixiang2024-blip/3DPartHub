@@ -149,7 +149,12 @@ export async function downloadModelFile(
   const preparedWindow = prepareBrowserDownload();
   try {
     const href = await createModelDownloadUrl(modelId, format, options);
-    await downloadBrowserFile(href, { preparedWindow });
+    await downloadBrowserFile(href, {
+      preparedWindow,
+      // iOS UC 系按扩展名分流：模型文件（CAD/三维格式）才走页内分享管线。
+      // 合成名仅作门控提示，真实文件名以响应 Content-Disposition 为准。
+      gateFileName: format === 'gltf' ? 'model.glb' : 'model.step',
+    });
   } catch (error) {
     cancelPreparedBrowserDownload(preparedWindow);
     throw error;
