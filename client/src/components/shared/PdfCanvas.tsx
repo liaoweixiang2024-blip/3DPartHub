@@ -118,8 +118,12 @@ export default function PdfCanvas({ src, downloadHref, className = '' }: PdfCanv
       const task = page.render({ canvas, viewport });
       renderTaskRef.current = task;
       await task.promise;
-    } catch {
-      // RenderingCancelledException（翻页竞态）等渲染失败静默，不整页报错
+    } catch (error) {
+      // RenderingCancelledException（翻页竞态取消）是正常控制流，静默；
+      // 其余渲染失败（内核 canvas 能力缺失等）必须显式报错——不能留一张白画布
+      if ((error as { name?: string })?.name !== 'RenderingCancelledException') {
+        setFailed(true);
+      }
     }
   }, []);
 

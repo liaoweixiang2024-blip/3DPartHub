@@ -2050,11 +2050,13 @@ export const enUS: { translation: TranslationMap } = {
       openingFile: 'Opening file...',
       pdfDrawing: 'PDF Drawing',
       preparingDownload: 'Preparing download...',
+      progress: 'Downloading… {{loaded}}',
+      progressWithTotal: 'Downloading… {{loaded}} / {{total}}',
       saveOrShare: 'Save to Files / Share',
       shareFile: 'Share',
       shareFailed: 'Could not open the share panel, tap “Direct download” instead',
       stepFileHint:
-        'Download started. If the browser says it cannot open this file, you can ignore it — STEP is a CAD format, open it with CAD software',
+        'File saved to the browser download folder. If the browser says it cannot open this file, ignore it — STEP is a CAD format, open it with CAD software',
     },
     pdfViewer: {
       backHome: 'Back to home',

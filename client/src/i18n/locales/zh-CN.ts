@@ -2035,11 +2035,13 @@ export const zhCN: { translation: TranslationMap } = {
       openingFile: '正在打开文件...',
       pdfDrawing: 'PDF 图纸',
       preparingDownload: '正在准备下载...',
+      progress: '正在下载… {{loaded}}',
+      progressWithTotal: '正在下载… {{loaded}} / {{total}}',
       saveOrShare: '保存到文件 / 分享',
       shareFile: '分享',
       shareFailed: '无法打开分享面板，请点“直接下载”重试',
       stepFileHint:
-        '已开始下载。浏览器若提示「打开失败/不支持打开该文件」可忽略——STEP 为 CAD 格式，请用三维设计软件打开',
+        '文件已交给浏览器保存。若浏览器提示「打开失败/不支持打开该文件」可忽略——STEP 为 CAD 格式，请用三维设计软件打开',
     },
     pdfViewer: {
       backHome: '返回首页',

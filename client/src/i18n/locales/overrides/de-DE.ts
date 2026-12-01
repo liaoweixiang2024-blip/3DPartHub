@@ -134,8 +134,10 @@ export const deDETranslation: TranslationMap = {
     openingFile: 'Datei wird geöffnet...',
     pdfDrawing: 'PDF-Zeichnung',
     preparingDownload: 'Download wird vorbereitet...',
+    progress: 'Wird heruntergeladen… {{loaded}}',
+    progressWithTotal: 'Wird heruntergeladen… {{loaded}} / {{total}}',
     stepFileHint:
-      'Download gestartet. Falls der Browser meldet, die Datei nicht öffnen zu können, können Sie das ignorieren — STEP ist ein CAD-Format und benötigt CAD-Software',
+      'Datei im Download-Ordner des Browsers gespeichert. Falls der Browser meldet, die Datei nicht öffnen zu können, ignorieren Sie das — STEP ist ein CAD-Format und benötigt CAD-Software',
   },
   pdfViewer: {
     backHome: 'Zur Startseite',

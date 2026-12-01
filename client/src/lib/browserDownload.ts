@@ -32,6 +32,15 @@ function isAndroidLikeBrowser() {
   return /Android/i.test(navigator.userAgent || '') && isMobileLikeBrowser();
 }
 
+/** 安卓厂商浏览器（UC 实测）对「程序化 <a download> 指向远端附件 URL」会走自己的
+ *  「打开/预览」管线：.step 等 CAD 扩展名直接弹「打开失败 UC不支持打开该文件」且
+ *  不落盘下载列表（PDF 这类它认识的类型则正常弹下载框）。改为页内 fetch 完整文件
+ *  后以本地 blob 交付——本地文件不触发远端文件类型探测；顺带获得断点续传能力，
+ *  提升跨洋抖动链路下的下载存活率。微信已有专属 blob 分支，不重复计入。 */
+export function shouldUseAndroidBlobDownload() {
+  return isAndroidLikeBrowser() && !isWeChatBrowser();
+}
+
 function shouldIsolateDownloadNavigation() {
   return isIosLikeDevice() && isStandaloneApp();
 }
@@ -46,7 +55,10 @@ function shouldUseShareTargetDownload() {
 
 function shouldUseBlobDownloadNavigation() {
   return (
-    shouldIsolateDownloadNavigation() || shouldUseShareTargetDownload() || (isWeChatBrowser() && isMobileLikeBrowser())
+    shouldIsolateDownloadNavigation() ||
+    shouldUseShareTargetDownload() ||
+    (isWeChatBrowser() && isMobileLikeBrowser()) ||
+    shouldUseAndroidBlobDownload()
   );
 }
 
@@ -147,7 +159,9 @@ function closePreparedWindow(win: PreparedDownloadWindow) {
 }
 
 function openPreparedDownloadWindow(): PreparedDownloadWindow {
-  if (!shouldIsolateDownloadNavigation() && !shouldUseShareTargetDownload()) return null;
+  if (!shouldIsolateDownloadNavigation() && !shouldUseShareTargetDownload() && !shouldUseAndroidBlobDownload()) {
+    return null;
+  }
   const win = window.open('', '_blank');
   if (win) {
     try {
@@ -365,24 +379,101 @@ function navigatePreparedWindowToBlob(win: PreparedDownloadWindow, blobUrl: stri
   return false;
 }
 
-async function fetchBlobDownload(href: string, options: DownloadRequestOptions = {}) {
-  const response = await fetch(href, {
-    method: options.method || 'GET',
-    headers: options.headers,
-    body: options.body,
-    credentials: options.credentials || 'include',
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(
-      text ||
-        tDownload('browserDownload.downloadFailedWithStatus', '下载失败: {{status}}', { status: response.status }),
-    );
-  }
+/** 安卓页内取流的单文件内存上限：超过则回退浏览器原生下载（其下载器自己流式落盘，
+ *  页内 blob 会把低配手机内存打爆）。 */
+const ANDROID_BLOB_MAX_BYTES = 512 * 1024 * 1024;
+/** 传输停滞看门狗：链路抖动时 read() 可能长时间不吐字节，超时即中断并走断点续传重试 */
+const BLOB_FETCH_STALL_MS = 60_000;
+/** 总尝试次数（首次 + 最多 3 次 Range 断点续传） */
+const BLOB_FETCH_MAX_ATTEMPTS = 4;
 
-  const blob = await response.blob();
-  const fileName = options.fileName || parseContentDispositionFileName(response.headers.get('Content-Disposition'));
-  return { blob, fileName: sanitizeFileName(fileName) };
+type BlobFetchProgress = (loadedBytes: number, totalBytes: number) => void;
+
+async function fetchBlobDownload(
+  href: string,
+  options: DownloadRequestOptions = {},
+  onProgress?: BlobFetchProgress,
+): Promise<{ blob: Blob | null; fileName: string; oversize: boolean }> {
+  let loaded = 0;
+  const parts: BlobPart[] = [];
+  let contentType = '';
+  let disposition = '';
+
+  for (let attempt = 1; attempt <= BLOB_FETCH_MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    let lastActivity = Date.now();
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - lastActivity > BLOB_FETCH_STALL_MS) controller.abort();
+    }, 5000);
+    try {
+      const headers = new Headers(options.headers);
+      if (loaded > 0) headers.set('Range', `bytes=${loaded}-`);
+      const response = await fetch(href, {
+        method: options.method || 'GET',
+        headers,
+        body: options.body,
+        credentials: options.credentials || 'include',
+        signal: controller.signal,
+      });
+      lastActivity = Date.now();
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(
+          text ||
+            tDownload('browserDownload.downloadFailedWithStatus', '下载失败: {{status}}', {
+              status: response.status,
+            }),
+        );
+      }
+      // 续传请求被中间层剥 Range 回 200 全量：已收内容作废、从头计
+      if (loaded > 0 && response.status !== 206) {
+        loaded = 0;
+        parts.length = 0;
+      }
+      if (!contentType) contentType = response.headers.get('Content-Type') || '';
+      if (!disposition) disposition = response.headers.get('Content-Disposition') || '';
+      // 206 的 Content-Length 是「剩余量」，进度总量 = 已收 + 剩余
+      const contentLength = Number(response.headers.get('Content-Length') || 0);
+      const totalBytes = loaded > 0 && response.status === 206 ? loaded + contentLength : contentLength;
+      // 超大文件不在页内攒 blob，交给浏览器原生下载器流式落盘。
+      // 仅 GET 生效——POST（批量 zip）没有可原生触达的 URL，超大也只能页内攒。
+      if ((options.method || 'GET') === 'GET' && loaded === 0 && totalBytes >= ANDROID_BLOB_MAX_BYTES) {
+        return { blob: null, fileName: '', oversize: true };
+      }
+
+      const streamBody = response.body;
+      if (streamBody && typeof streamBody.getReader === 'function') {
+        const reader = streamBody.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          lastActivity = Date.now();
+          if (done) break;
+          if (value) {
+            parts.push(value);
+            loaded += value.byteLength;
+            onProgress?.(loaded, totalBytes);
+          }
+        }
+      } else {
+        const whole = await response.blob();
+        parts.length = 0;
+        parts.push(whole);
+        loaded = whole.size;
+        onProgress?.(loaded, totalBytes);
+      }
+
+      const blob = new Blob(parts, contentType ? { type: contentType } : undefined);
+      const fileName = options.fileName || parseContentDispositionFileName(disposition);
+      return { blob, fileName: sanitizeFileName(fileName), oversize: false };
+    } catch (error) {
+      // 首次就没字节（4xx/5xx/网络拒绝）或已到重试上限：如实抛出
+      if (loaded === 0 || attempt >= BLOB_FETCH_MAX_ATTEMPTS) throw error;
+      // 有进度但中断（停滞看门狗/链路抖动）：Range 断点续传重试（下载令牌 TTL 内可复用）
+    } finally {
+      window.clearInterval(watchdog);
+    }
+  }
+  throw new Error(tDownload('browserDownload.batchZipFailed', 'Download failed'));
 }
 
 /**
@@ -419,7 +510,30 @@ export async function downloadBrowserFile(href: string, options: DownloadRequest
 
   const preparedWindow = options.preparedWindow ?? openPreparedDownloadWindow();
   updatePreparedWindow(preparedWindow, tDownload('browserDownload.preparingDownload', '正在准备下载...'));
-  const { blob, fileName } = await fetchBlobDownload(href, options);
+  // 进度写进浮层（节流 600ms；浮层被弹窗拦截器干掉时静默降级，下载照常进行）
+  let lastProgressPaint = 0;
+  const { blob, fileName, oversize } = await fetchBlobDownload(href, options, (loadedBytes, totalBytes) => {
+    const now = Date.now();
+    if (now - lastProgressPaint < 600) return;
+    lastProgressPaint = now;
+    const loadedText = formatFileSize(loadedBytes);
+    updatePreparedWindow(
+      preparedWindow,
+      totalBytes
+        ? tDownload('browserDownload.progressWithTotal', '正在下载… {{loaded}} / {{total}}', {
+            loaded: loadedText,
+            total: formatFileSize(totalBytes),
+          })
+        : tDownload('browserDownload.progress', '正在下载… {{loaded}}', { loaded: loadedText }),
+    );
+  });
+  if (oversize || !blob) {
+    if (!blob && !oversize) throw new Error(tDownload('browserDownload.batchZipFailed', 'Download failed'));
+    // 超大文件不在页内攒 blob：交给浏览器原生下载器（流式落盘不吃页内内存）
+    triggerBrowserDownload(href, options.fileName);
+    closePreparedWindow(preparedWindow);
+    return;
+  }
   await downloadBrowserBlob(blob, fileName, { preparedWindow });
 }
 
@@ -439,34 +553,42 @@ export async function downloadBrowserBlob(
   }
 
   const blobUrl = URL.createObjectURL(blob);
-  // iOS 主屏 WebApp：浮层已抢走焦点，分享必须改在浮层内进行，否则会静默挂起（见 buildShareTargetHtml 注释）。
-  if (
-    preparedWindow &&
-    !preparedWindow.closed &&
-    presentShareTargetWindow(preparedWindow, blob, blobUrl, safeFileName)
-  ) {
-    // 分享页自带「直接下载」兜底；blobUrl 交给用户操作，放宽回收时间。
-    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10 * 60_000);
-    return;
-  }
+  // 自动拉起分享面板只对 PWA/微信场景有意义；安卓普通浏览器（UC 等）的 blob
+  // 模式期望朴素落盘，弹分享面板反而吓人——直接走 <a download>。
+  const preferShareDelivery =
+    shouldIsolateDownloadNavigation() || shouldUseShareTargetDownload() || (isWeChatBrowser() && isMobileLikeBrowser());
 
-  // 没有可用浮层（如 window.open 被拦截）：主窗口仍处于聚焦状态，直接分享后回退 <a download>。
-  try {
-    const shared = await shareBlobFile(blob, safeFileName);
-    if (shared) {
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  if (preferShareDelivery) {
+    // iOS 主屏 WebApp：浮层已抢走焦点，分享必须改在浮层内进行，否则会静默挂起（见 buildShareTargetHtml 注释）。
+    if (
+      preparedWindow &&
+      !preparedWindow.closed &&
+      presentShareTargetWindow(preparedWindow, blob, blobUrl, safeFileName)
+    ) {
+      // 分享页自带「直接下载」兜底；blobUrl 交给用户操作，放宽回收时间。
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10 * 60_000);
       return;
     }
-  } catch (error) {
-    if (isAbortErrorLike(error)) {
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-      return;
+
+    // 没有可用浮层（如 window.open 被拦截）：主窗口仍处于聚焦状态，直接分享后回退 <a download>。
+    try {
+      const shared = await shareBlobFile(blob, safeFileName);
+      if (shared) {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+        return;
+      }
+    } catch (error) {
+      if (isAbortErrorLike(error)) {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+        return;
+      }
     }
   }
 
-  if (!navigatePreparedWindowToBlob(preparedWindow, blobUrl)) {
-    triggerBrowserDownload(blobUrl, safeFileName);
-  }
+  // 安卓普通浏览器 blob 模式的浮层此刻还停在「正在下载… x / y」进度页：
+  // 主窗口 <a download> 触发本地保存后顺手关掉它（关不掉也无妨，用户可点退出）。
+  closePreparedWindow(preparedWindow);
+  triggerBrowserDownload(blobUrl, safeFileName);
   window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 }
 

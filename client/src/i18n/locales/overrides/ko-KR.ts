@@ -126,8 +126,10 @@ export const koKRTranslation: TranslationMap = {
     openingFile: '파일을 여는 중...',
     pdfDrawing: 'PDF 도면',
     preparingDownload: '다운로드 준비 중...',
+    progress: '다운로드 중… {{loaded}}',
+    progressWithTotal: '다운로드 중… {{loaded}} / {{total}}',
     stepFileHint:
-      '다운로드가 시작되었습니다. 브라우저에 “이 파일을 열 수 없음”이 표시되어도 무시해도 됩니다 — STEP는 CAD 형식이므로 3D 소프트웨어로 열어 주세요',
+      '파일이 브라우저 다운로드 폴더에 저장되었습니다. “이 파일을 열 수 없음”이 표시되어도 무시해도 됩니다 — STEP는 CAD 형식이므로 3D 소프트웨어로 열어 주세요',
   },
   pdfViewer: {
     backHome: '홈으로',

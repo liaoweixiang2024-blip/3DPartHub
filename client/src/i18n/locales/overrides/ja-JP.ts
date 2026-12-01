@@ -279,8 +279,10 @@ export const jaJPTranslation: TranslationMap = {
     openingFile: 'ファイルを開いています...',
     pdfDrawing: 'PDF図面',
     preparingDownload: 'ダウンロードを準備中...',
+    progress: 'ダウンロード中… {{loaded}}',
+    progressWithTotal: 'ダウンロード中… {{loaded}} / {{total}}',
     stepFileHint:
-      'ダウンロードを開始しました。ブラウザが「このファイルを開けません」と表示しても無視できます——STEP は CAD 形式ですので、3D ソフトで開いてください',
+      'ファイルはブラウザのダウンロード先に保存されました。「このファイルを開けません」と表示されても無視できます——STEP は CAD 形式ですので、3D ソフトで開いてください',
   },
   pdfViewer: {
     backHome: 'ホームへ戻る',
