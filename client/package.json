@@ -1,7 +1,7 @@
 {
   "name": "3dparthub-client",
   "private": true,
-  "version": "6.2.2",
+  "version": "6.2.3",
   "type": "module",
   "browserslist": [
     "Edge >= 100",
@@ -46,6 +46,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^1.8.0",
     "occt-import-js": "^0.0.23",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-dropzone": "^15.0.0",

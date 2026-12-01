@@ -199,11 +199,14 @@ export default defineConfig({
               normalizedId.includes('/@sentry/') ||
               normalizedId.includes('/read-excel-file/') ||
               normalizedId.includes('/write-excel-file/') ||
-              normalizedId.includes('/jszip/')
+              normalizedId.includes('/jszip/') ||
+              normalizedId.includes('/pdfjs-dist/')
             ) {
               // return undefined：跟随自然依赖图（只被懒加载方引用的库落在懒 chunk），
               // 不进默认 vendor 桶——那个桶是单块且被入口闭包整体拖成 eager，
               // jszip 曾因此搭车进首屏（~40KB gzip，实际只有懒加载的上传弹窗用它）。
+              // pdfjs-dist 同理（~350KB gzip）：只被懒加载的 PdfCanvas 引用，
+              // 给安卓无 PDF 内核的浏览器站内渲染图纸/画册用（v6.2.3）。
               return;
             }
 

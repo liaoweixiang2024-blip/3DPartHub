@@ -192,6 +192,8 @@ export async function openModelDrawing(modelId: string, drawingId?: string): Pro
       preparedWindow: opened,
       title: tDownload('browserDownload.pdfDrawing', 'PDF 图纸'),
       fallbackUrl: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+      // 安卓厂商内核渲染不了 inline PDF，走站内 pdf.js 查看器
+      pdf: true,
     });
   } catch (error) {
     cancelPreparedBrowserDownload(opened);

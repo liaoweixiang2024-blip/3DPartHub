@@ -279,6 +279,19 @@ export const jaJPTranslation: TranslationMap = {
     openingFile: 'ファイルを開いています...',
     pdfDrawing: 'PDF図面',
     preparingDownload: 'ダウンロードを準備中...',
+    stepFileHint:
+      'ダウンロードを開始しました。ブラウザが「このファイルを開けません」と表示しても無視できます——STEP は CAD 形式ですので、3D ソフトで開いてください',
+  },
+  pdfViewer: {
+    backHome: 'ホームへ戻る',
+    downloadPdf: 'PDF をダウンロード',
+    invalidUrl: '無効なファイルアドレスです',
+    loadFailed: 'PDF の読み込みに失敗しました',
+    nextPage: '次のページ',
+    openInNewWindow: '新しいウィンドウで開く',
+    openRaw: '元ファイル',
+    pageOf: '第 {{page}} / {{total}} ページ',
+    prevPage: '前のページ',
   },
   language: {
     changed: '言語を{{label}}に切り替えました',

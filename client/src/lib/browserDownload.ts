@@ -25,6 +25,13 @@ function isMobileLikeBrowser() {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent) || navigator.maxTouchPoints > 1;
 }
 
+/** 安卓厂商浏览器内核普遍不带 PDF 渲染插件（U4/小米/华为/OPPO/vivo/微信 X5；
+ *  Chrome 安卓在国内无 Google 预览服务也只会下载）——inline PDF 直接导航白屏，
+ *  统一分流到站内 pdf.js 查看器（纯 canvas 渲染，不依赖内核能力）。 */
+function isAndroidLikeBrowser() {
+  return /Android/i.test(navigator.userAgent || '') && isMobileLikeBrowser();
+}
+
 function shouldIsolateDownloadNavigation() {
   return isIosLikeDevice() && isStandaloneApp();
 }
@@ -63,6 +70,8 @@ type BrowserDocumentOptions = {
   title?: string;
   fallbackUrl?: string;
   preparedWindow?: PreparedDownloadWindow;
+  /** 声明目标为 PDF：安卓内核无 PDF 渲染能力时改走站内 pdf.js 查看器（/pdf-viewer） */
+  pdf?: boolean;
 };
 
 function tDownload(key: string, fallback: string, values?: Record<string, unknown>) {
@@ -478,6 +487,23 @@ export function openBrowserDocument(href: string, options: BrowserDocumentOption
   // 统一协议白名单入口：管理员配置/用户提交的 URL（画册、附件、图纸链接）汇到这里，
   // javascript:/data:text/html 等不得在弹窗或当前页导航执行（站内 /api 相对路径与 http(s) 不受影响）
   if (!isSafeUrl(href)) return;
+
+  // 安卓 PDF 分流：厂商内核渲染不了 inline PDF（白屏），改开站内 pdf.js 查看器。
+  // 短令牌 URL 自包含访问控制，viewer 页只收同源地址；iOS/桌面内核原生可渲染，维持直开零回归。
+  if (options.pdf && isAndroidLikeBrowser()) {
+    const viewerUrl = `/pdf-viewer?url=${encodeURIComponent(href)}&title=${encodeURIComponent(options.title || '')}`;
+    const preparedWindow = options.preparedWindow;
+    if (preparedWindow && !preparedWindow.closed) {
+      try {
+        preparedWindow.location.replace(viewerUrl);
+        return;
+      } catch {
+        // 跨上下文窗口拒绝导航时落到下方当前页跳转
+      }
+    }
+    window.location.assign(viewerUrl);
+    return;
+  }
 
   const preparedWindow = options.preparedWindow ?? window.open('about:blank', '_blank');
   if (preparedWindow) {

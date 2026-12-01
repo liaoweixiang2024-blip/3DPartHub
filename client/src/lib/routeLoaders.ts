@@ -48,6 +48,7 @@ export const loadMyInquiriesPage = () => import('../pages/MyInquiriesPage');
 export const loadInquiryDetailPage = () => import('../pages/InquiryDetailPage');
 export const loadInquiryAdminPage = () => import('../pages/InquiryAdminPage');
 export const loadSelectionSharePage = () => import('../pages/SelectionSharePage');
+export const loadPdfViewerPage = () => import('../pages/PdfViewerPage');
 
 const warmedLoaders = new Set<RouteModuleLoader>();
 
@@ -70,6 +71,7 @@ const exactRouteLoaders = new Map<string, RouteModuleLoader>([
   ['/selection', loadSelectionPage],
   ['/category-nav', loadCategoryNavPage],
   ['/temp-viewer', loadTempViewerPage],
+  ['/pdf-viewer', loadPdfViewerPage],
   ['/thread-size', loadThreadSizeToolPage],
   ['/product-wall', loadProductWallPage],
   ['/projects', loadProjectsPage],

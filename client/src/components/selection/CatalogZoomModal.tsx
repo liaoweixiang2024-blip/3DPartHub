@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -13,6 +13,12 @@ const MIN_SCALE = 1;
 const MAX_SCALE = 8;
 const WHEEL_FACTOR = 1.2;
 const DOUBLE_TAP_SCALE = 2.5;
+
+// 安卓厂商内核渲染不了 iframe 内嵌 PDF（白屏），改用站内 pdf.js 渲染；
+// lazy 引用保证 pdfjs-dist 大依赖（~350KB gzip）只在真正用到时加载
+const PdfCanvas = lazy(() => import('../shared/PdfCanvas'));
+
+const isAndroidLikeBrowser = () => /Android/i.test(navigator.userAgent || '');
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -301,7 +307,7 @@ export function CatalogZoomModal({
               <Icon name="download" size={16} />
             </button>
             <button
-              onClick={() => openDocumentUrl(src, { title: t('selectionResult.productCatalog') })}
+              onClick={() => openDocumentUrl(src, { title: t('selectionResult.productCatalog'), pdf: true })}
               aria-label={t('selectionResult.productCatalog')}
               className="grid h-8 w-8 place-items-center rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
             >
@@ -358,7 +364,23 @@ export function CatalogZoomModal({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-container-lowest p-2 sm:p-4">
-            <iframe src={src} className="h-full min-h-[60dvh] w-full rounded" title={t('selectionResult.catalogPdf')} />
+            {isAndroidLikeBrowser() ? (
+              <Suspense
+                fallback={
+                  <div className="flex h-full min-h-[60dvh] w-full items-center justify-center">
+                    <Icon name="progress_activity" size={32} className="animate-spin text-primary" />
+                  </div>
+                }
+              >
+                <PdfCanvas src={src} className="h-full min-h-[60dvh] w-full rounded" />
+              </Suspense>
+            ) : (
+              <iframe
+                src={src}
+                className="h-full min-h-[60dvh] w-full rounded"
+                title={t('selectionResult.catalogPdf')}
+              />
+            )}
           </div>
         )}
       </div>

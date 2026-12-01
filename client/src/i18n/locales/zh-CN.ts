@@ -2038,6 +2038,19 @@ export const zhCN: { translation: TranslationMap } = {
       saveOrShare: '保存到文件 / 分享',
       shareFile: '分享',
       shareFailed: '无法打开分享面板，请点“直接下载”重试',
+      stepFileHint:
+        '已开始下载。浏览器若提示「打开失败/不支持打开该文件」可忽略——STEP 为 CAD 格式，请用三维设计软件打开',
+    },
+    pdfViewer: {
+      backHome: '返回首页',
+      downloadPdf: '下载 PDF',
+      invalidUrl: '无效的文件地址',
+      loadFailed: 'PDF 加载失败',
+      nextPage: '下一页',
+      openInNewWindow: '在新窗口打开',
+      openRaw: '原文件',
+      pageOf: '第 {{page}} / {{total}} 页',
+      prevPage: '上一页',
     },
     language: {
       changed: '语言已切换为{{label}}',

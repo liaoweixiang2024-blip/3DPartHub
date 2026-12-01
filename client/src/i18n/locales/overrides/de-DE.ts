@@ -134,6 +134,19 @@ export const deDETranslation: TranslationMap = {
     openingFile: 'Datei wird geöffnet...',
     pdfDrawing: 'PDF-Zeichnung',
     preparingDownload: 'Download wird vorbereitet...',
+    stepFileHint:
+      'Download gestartet. Falls der Browser meldet, die Datei nicht öffnen zu können, können Sie das ignorieren — STEP ist ein CAD-Format und benötigt CAD-Software',
+  },
+  pdfViewer: {
+    backHome: 'Zur Startseite',
+    downloadPdf: 'PDF herunterladen',
+    invalidUrl: 'Ungültige Dateiadresse',
+    loadFailed: 'PDF konnte nicht geladen werden',
+    nextPage: 'Nächste Seite',
+    openInNewWindow: 'In neuem Fenster öffnen',
+    openRaw: 'Originaldatei',
+    pageOf: 'Seite {{page}} / {{total}}',
+    prevPage: 'Vorherige Seite',
   },
   language: {
     changed: 'Sprache auf {{label}} umgestellt',

@@ -175,6 +175,11 @@ export default function ModelDetailPage() {
     async (modelId: string, format?: string) => {
       try {
         await downloadModelFile(modelId, format || 'original');
+        // 安卓厂商浏览器（UC 等）下载完成后会尝试自动「打开」文件，遇到 STEP 这类
+        // CAD 格式就报「打开失败」——文件其实已在下载目录，提示用户可忽略
+        if (/Android/i.test(navigator.userAgent || '')) {
+          toast(t('browserDownload.stepFileHint'), 'info', 6000);
+        }
       } catch (error) {
         if (isDownloadAuthRequiredError(error)) {
           setLoginPromptReason(t('modelDetail.downloadModel'));

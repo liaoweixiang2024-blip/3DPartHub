@@ -126,6 +126,19 @@ export const koKRTranslation: TranslationMap = {
     openingFile: '파일을 여는 중...',
     pdfDrawing: 'PDF 도면',
     preparingDownload: '다운로드 준비 중...',
+    stepFileHint:
+      '다운로드가 시작되었습니다. 브라우저에 “이 파일을 열 수 없음”이 표시되어도 무시해도 됩니다 — STEP는 CAD 형식이므로 3D 소프트웨어로 열어 주세요',
+  },
+  pdfViewer: {
+    backHome: '홈으로',
+    downloadPdf: 'PDF 다운로드',
+    invalidUrl: '잘못된 파일 주소입니다',
+    loadFailed: 'PDF를 불러오지 못했습니다',
+    nextPage: '다음 페이지',
+    openInNewWindow: '새 창에서 열기',
+    openRaw: '원본 파일',
+    pageOf: '{{page}} / {{total}} 페이지',
+    prevPage: '이전 페이지',
   },
   language: {
     changed: '언어가 {{label}}로 전환되었습니다',

@@ -2053,6 +2053,19 @@ export const enUS: { translation: TranslationMap } = {
       saveOrShare: 'Save to Files / Share',
       shareFile: 'Share',
       shareFailed: 'Could not open the share panel, tap “Direct download” instead',
+      stepFileHint:
+        'Download started. If the browser says it cannot open this file, you can ignore it — STEP is a CAD format, open it with CAD software',
+    },
+    pdfViewer: {
+      backHome: 'Back to home',
+      downloadPdf: 'Download PDF',
+      invalidUrl: 'Invalid file URL',
+      loadFailed: 'Failed to load PDF',
+      nextPage: 'Next page',
+      openInNewWindow: 'Open in new window',
+      openRaw: 'Original file',
+      pageOf: 'Page {{page}} / {{total}}',
+      prevPage: 'Previous page',
     },
     language: {
       changed: 'Language switched to {{label}}',

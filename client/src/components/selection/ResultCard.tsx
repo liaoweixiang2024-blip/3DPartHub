@@ -323,7 +323,7 @@ export function ResultCard({
             rel="noopener"
             onClick={(event) => {
               event.preventDefault();
-              openDocumentUrl(product.pdfUrl!, { title: t('selectionResult.pdfSpec') });
+              openDocumentUrl(product.pdfUrl!, { title: t('selectionResult.pdfSpec'), pdf: true });
             }}
             className={`px-2.5 md:px-3 py-1 md:py-1.5 text-xs md:text-sm font-medium border border-outline-variant/30 text-on-surface-variant rounded-lg hover:bg-surface-container-high/50 inline-flex items-center gap-1 ${selectionPress}`}
           >

@@ -30,6 +30,7 @@ import {
   loadLoginPage,
   loadForgotPasswordPage,
   loadResetPasswordPage,
+  loadPdfViewerPage,
   loadModelAdminPage,
   loadModelDetailPage,
   loadMyInquiriesPage,
@@ -75,6 +76,7 @@ const SupportPage = lazy(loadSupportPage);
 const MyTicketsPage = lazy(loadMyTicketsPage);
 const LoginPage = lazy(loadLoginPage);
 const ForgotPasswordPage = lazy(loadForgotPasswordPage);
+const PdfViewerPage = lazy(loadPdfViewerPage);
 const ResetPasswordPage = lazy(loadResetPasswordPage);
 const LegalPage = lazy(loadLegalPage);
 const SharePage = lazy(loadSharePage);
@@ -569,6 +571,15 @@ export default function Router() {
           element={
             <ScrollPage>
               <ResetPasswordPage />
+            </ScrollPage>
+          }
+        />
+        {/* 安卓厂商内核无 PDF 渲染能力的站内查看器（browserDownload 安卓 PDF 分流入口） */}
+        <Route
+          path="/pdf-viewer"
+          element={
+            <ScrollPage>
+              <PdfViewerPage />
             </ScrollPage>
           }
         />
