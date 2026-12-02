@@ -97,6 +97,11 @@ export function createAdminSharesRouter() {
       const modelWhere: Prisma.ShareLinkWhereInput = modelFilters.length ? { AND: modelFilters } : {};
       const hasSelectionShares = await hasSelectionSharesTable();
 
+      // 拉取窗口按页深封顶：双表合并搜索/排序必须内存做，但每源最多取「当前页尾」
+      // 需要的行数，且绝对上限 5000——分享行涨到数十万级时不再全量加载炸内存
+      // （超过 5000 行的极深页与全量 total 会失真，属可接受的管理端折中）
+      const fetchWindow = Math.min(page * pageSize, 5000);
+
       const [modelRows, selectionRows] = await Promise.all([
         filter === 'selection'
           ? Promise.resolve([])
@@ -104,6 +109,7 @@ export function createAdminSharesRouter() {
               where: modelWhere,
               select: ADMIN_SHARE_LINK_SELECT,
               orderBy: { createdAt: 'desc' },
+              take: fetchWindow,
             }),
         filter === 'model' || filter === 'expired' || !hasSelectionShares
           ? Promise.resolve([])
@@ -111,6 +117,7 @@ export function createAdminSharesRouter() {
               // autoCreated=true 是提交工单时自动生成的选型快照，不算用户主动分享，管理列表不展示
               where: { autoCreated: false },
               orderBy: { createdAt: 'desc' },
+              take: fetchWindow,
             }),
       ]);
 

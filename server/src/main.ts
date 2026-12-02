@@ -16,8 +16,8 @@ import { getAllSettings, getSetting, initDefaultSettings } from './lib/settings.
 import { cloudFirstStatic } from './lib/staticServe.js';
 import { logStorageMode } from './lib/storageProvider.js';
 import { getVerifiedRequestUser } from './middleware/auth.js';
-import { requireBrowseAccess } from './middleware/browseAccess.js';
 import { autoAudit } from './middleware/autoAudit.js';
+import { requireBrowseAccess } from './middleware/browseAccess.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { ipGuard } from './middleware/ipGuard.js';
 import { maintenanceGuard } from './middleware/maintenance.js';
@@ -361,7 +361,9 @@ app.use('/static', async (req, res, next) => {
     return;
   }
 
-  if (firstSegment === 'models' && (await staticModelAssetsRequireAuth())) {
+  // 缩略图与模型文件同门槛：开启「需登录浏览」后，匿名者凭 URL 仍能拉到缩略图
+  // 的话，模型外观对未登录访客就是可探测的（列表/详情都拦了，静态段不能漏）
+  if ((firstSegment === 'models' || firstSegment === 'thumbnails') && (await staticModelAssetsRequireAuth())) {
     if (!(await requireStaticViewer(req, res))) return;
   }
 

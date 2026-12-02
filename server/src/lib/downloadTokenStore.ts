@@ -7,6 +7,7 @@ const PROTECTED_RESOURCE_TOKEN_TTL_MS = 5 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,}$/;
 const RECORD_MARK_SUFFIX = '.recorded';
+const RECORD_REJECTED_SUFFIX = '.rejected';
 
 const modelTokenDir = join(resolve(process.cwd(), config.uploadDir), '.download_tokens', 'models');
 const resourceTokenDir = join(resolve(process.cwd(), config.uploadDir), '.download_tokens', 'resources');
@@ -18,6 +19,9 @@ export interface ModelDownloadTokenPayload {
   format: string;
   userId?: string;
   expiresAt: number;
+  /** 历史重下不打点：由令牌签发端核实「该用户确有此模型的历史下载记录」后写入，
+   *  客户端无法再通过 URL 查询参数自行抑制统计流水 */
+  noRecord?: boolean;
 }
 
 interface ExpiringTokenPayload {
@@ -124,8 +128,8 @@ function cleanupExpiredTokenFiles<T extends ExpiringTokenPayload>(
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const path = join(dir, entry.name);
-      // 打点去重标记：自身携带 expiresAt（与令牌同寿命），过期/损坏即清理
-      if (entry.name.endsWith(RECORD_MARK_SUFFIX)) {
+      // 打点去重/限额拒绝标记：自身携带 expiresAt（与令牌同寿命），过期/损坏即清理
+      if (entry.name.endsWith(RECORD_MARK_SUFFIX) || entry.name.endsWith(RECORD_REJECTED_SUFFIX)) {
         const mark = readJsonPayload(path, isRecordMarkPayload);
         if (!mark || mark.expiresAt <= now) rmSync(path, { force: true });
         continue;
@@ -216,6 +220,7 @@ export async function createModelDownloadToken(input: {
   modelId: string;
   format?: string;
   userId?: string;
+  noRecord?: boolean;
 }): Promise<CreatedModelDownloadToken> {
   lastModelCleanupAt = cleanupExpiredTokenFiles(modelTokenDir, lastModelCleanupAt, readPayload);
   const ttlMinutes = (await getSetting<number>('download_token_ttl_minutes')) || 5;
@@ -228,6 +233,7 @@ export async function createModelDownloadToken(input: {
         format: input.format || 'original',
         userId: input.userId,
         expiresAt,
+        ...(input.noRecord ? { noRecord: true } : {}),
       };
     },
     '无法创建下载令牌',
@@ -304,26 +310,41 @@ export function verifyModelDownloadToken(token: string): ModelDownloadTokenPaylo
  * 操作只能记一次。用 wx 原子创建的标记文件判定「第一个到达的请求」：赢得标记的请求走
  * 打点，同令牌的后续请求跳过打点直接出流。标记与令牌同 TTL，由清理任务回收。
  */
-export function claimModelDownloadRecordMark(token: string, expiresAt: number): boolean {
+export type ModelDownloadRecordMarkState = 'claimed' | 'marked' | 'rejected';
+
+export function claimModelDownloadRecordMark(token: string, expiresAt: number): ModelDownloadRecordMarkState {
   const path = tokenFilePath(modelTokenDir, token);
-  if (!path || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
+  if (!path || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return 'marked';
   ensureTokenDirectory(modelTokenDir);
+  // 同令牌已被每日限额拒绝过（rejected 终态标记在位）：后续请求一律拒绝，
+  // 不得再以「已打点」跳过限额检查白嫖文件流
+  if (existsSync(`${path}${RECORD_REJECTED_SUFFIX}`)) return 'rejected';
   try {
     writeFileSync(`${path}${RECORD_MARK_SUFFIX}`, JSON.stringify({ expiresAt }), { flag: 'wx', mode: 0o600 });
-    return true;
+    return 'claimed';
   } catch {
-    return false;
+    return 'marked';
   }
 }
 
-/** 回收打点标记：每日限额拒绝时必须归还，否则同令牌的后续请求会因「已打点」跳过限额
- *  检查而直接放行出流（首请求 429、重试反而成功的限额绕过）。 */
-export function releaseModelDownloadRecordMark(token: string): void {
+/** 限额拒绝的终态标记：不删除打点标记（删除归还挡不住并发窗口——兄弟请求在标记
+ *  被删前后都可能以「已打点」跳过限额检查拿到文件流），改为写 rejected 终态：
+ *  同令牌的后续请求与出流前复核（isModelDownloadRecordRejected）见到即 429。
+ *  与令牌同 TTL，由清理任务回收。 */
+export function markModelDownloadRecordRejected(token: string, expiresAt: number): void {
   const path = tokenFilePath(modelTokenDir, token);
-  if (!path) return;
+  if (!path || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+  ensureTokenDirectory(modelTokenDir);
   try {
-    rmSync(`${path}${RECORD_MARK_SUFFIX}`, { force: true });
+    writeFileSync(`${path}${RECORD_REJECTED_SUFFIX}`, JSON.stringify({ expiresAt }), { flag: 'wx', mode: 0o600 });
   } catch {
-    // Best-effort; expired marks are reclaimed by the cleanup sweep anyway.
+    // wx 失败 = 标记已存在，视为已标记
   }
+}
+
+/** 出流前的限额终态复核：并发兄弟请求可能在本令牌的限额裁决完成后才到达出流点。 */
+export function isModelDownloadRecordRejected(token: string): boolean {
+  const path = tokenFilePath(modelTokenDir, token);
+  if (!path) return false;
+  return existsSync(`${path}${RECORD_REJECTED_SUFFIX}`);
 }

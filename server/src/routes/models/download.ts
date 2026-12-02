@@ -1,18 +1,19 @@
 import { existsSync } from 'node:fs';
 import type { PrismaClient } from '@prisma/client';
-import { Router, Request, Response } from 'express';
 import archiver from 'archiver';
+import { Router, Request, Response } from 'express';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
+import { deviceFromRequest } from '../../lib/downloadDevice.js';
 import {
   claimModelDownloadRecordMark,
-  releaseModelDownloadRecordMark,
+  isModelDownloadRecordRejected,
+  markModelDownloadRecordRejected,
   verifyModelDownloadToken,
 } from '../../lib/downloadTokenStore.js';
-import { deviceFromRequest } from '../../lib/downloadDevice.js';
 import { logger } from '../../lib/logger.js';
 import { createNotification } from '../../lib/notificationDelivery.js';
 import { requestSiteUrl } from '../../lib/requestSiteUrl.js';
-import { optionalString, booleanFlag } from '../../lib/requestValidation.js';
+import { optionalString } from '../../lib/requestValidation.js';
 import { sendResourceError } from '../../lib/resourceErrorPage.js';
 import { getSetting } from '../../lib/settings.js';
 import { getVerifiedRequestUser, verifyRequestToken } from '../../middleware/auth.js';
@@ -193,13 +194,23 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
         userId: authUserId,
         ...target.record,
         dailyLimit: Number(dailyLimit) || 0,
-        noRecord: booleanFlag(req.query.no_record),
+        // noRecord 只认令牌内的服务端标志（签发端已核实该用户确有历史下载记录），
+        // URL 查询参数不再有效——防任意用户用 ?no_record=1 抑制自己的统计流水
+        noRecord: downloadTokenPayload?.noRecord === true,
         device,
       };
       // 同一令牌只打一次点：华为/鸿蒙下载器的二次请求（重拉/续传）跳过打点直接出流。
-      // 限额拒绝时归还标记（见 catch 内 release），否则重试请求会绕过限额检查。
-      const shouldRecordThisRequest =
-        !queryDownloadToken || claimModelDownloadRecordMark(queryDownloadToken, downloadTokenPayload?.expiresAt ?? 0);
+      // 限额拒绝时写 rejected 终态标记（见 catch 内 markRejected），同令牌后续请求
+      // 一律 429——否则并发窗口内的兄弟请求会以「已打点」跳过限额检查白嫖文件流。
+      let markState: 'skip' | 'claimed' | 'marked' | 'rejected' = 'skip';
+      if (queryDownloadToken) {
+        markState = claimModelDownloadRecordMark(queryDownloadToken, downloadTokenPayload?.expiresAt ?? 0);
+        if (markState === 'rejected') {
+          res.status(429).json({ detail: '今日下载次数已达上限，请明天再试' });
+          return;
+        }
+      }
+      const shouldRecordThisRequest = markState !== 'marked';
       try {
         if (!shouldRecordThisRequest) {
           // 同令牌已打点：不再重复计数/通知/限额，直接进入文件下发。
@@ -235,9 +246,11 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
         }
       } catch (err) {
         if (err instanceof DailyDownloadLimitError) {
-          // 归还打点标记：限额拒绝没有产生记录，同令牌的后续请求应重新过限额检查，
-          // 而不是因「已打点」跳过检查直接拿到文件流。
-          if (queryDownloadToken) releaseModelDownloadRecordMark(queryDownloadToken);
+          // 写限额拒绝终态标记（不再归还删除——删除挡不住并发窗口内的兄弟请求）：
+          // 同令牌的后续请求与出流前复核见到即 429。
+          if (queryDownloadToken) {
+            markModelDownloadRecordRejected(queryDownloadToken, downloadTokenPayload?.expiresAt ?? 0);
+          }
           res.status(429).json({ detail: err.message });
           return;
         }
@@ -247,6 +260,13 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
         //    此处改 fail-closed 只会让 DB 打嗝期间全站无法下载，换不来真实的配额保障。
         logger.error({ err }, '[models] Failed to record download');
       }
+    }
+
+    // 限额拒绝终态复核：跳过打点的并发兄弟请求可能在本令牌的限额裁决完成后才到达
+    // 出流点——出流前再查一次 rejected 标记，把竞态窗口压到标记写入与流启动的极限间隙。
+    if (queryDownloadToken && isModelDownloadRecordRejected(queryDownloadToken)) {
+      res.status(429).json({ detail: '今日下载次数已达上限，请明天再试' });
+      return;
     }
 
     let releaseActiveDownload: (() => void) | null = null;

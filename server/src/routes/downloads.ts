@@ -631,10 +631,25 @@ router.post('/api/downloads/model-token', optionalAuthMiddleware, async (req: Au
       return;
     }
 
+    // 历史重下不打点是既有语义（「我的下载」里重新下载不重复计数），但 noRecord 不能
+    // 由客户端直说了算——签发端核实「该用户确有此模型+格式的历史下载记录」后才写入
+    // 令牌；下载端点只认令牌内的标志，URL 查询参数不再有效（防任意用户抑制自己的
+    // 统计流水）
+    let noRecord = false;
+    const wantsNoRecord = (req.body as Record<string, unknown>)?.noRecord === true;
+    if (wantsNoRecord && req.user?.userId) {
+      const history = await prisma.download.findUnique({
+        where: { userId_modelId_format: { userId: req.user.userId, modelId, format } },
+        select: { id: true },
+      });
+      noRecord = Boolean(history);
+    }
+
     const created = await createModelDownloadToken({
       modelId,
       format,
       userId: req.user?.userId,
+      noRecord,
     });
 
     res.json(created);

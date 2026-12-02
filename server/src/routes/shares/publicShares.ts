@@ -3,19 +3,19 @@ import { join, resolve, sep } from 'node:path';
 import bcrypt from 'bcryptjs';
 import { Router, Request, Response } from 'express';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
-import { cacheDel, cacheGetOrSet, resolveCacheTtl, TTL, redis } from '../../lib/cache.js';
+import { cacheDel, cacheGetOrSet, prefixedRedisKey, resolveCacheTtl, TTL, redis } from '../../lib/cache.js';
 import { config } from '../../lib/config.js';
-import { createProtectedResourceToken } from '../../lib/downloadTokenStore.js';
 import { deviceFromRequest } from '../../lib/downloadDevice.js';
+import { createProtectedResourceToken } from '../../lib/downloadTokenStore.js';
 import { logger } from '../../lib/logger.js';
 import { modelDownloadFileName, modelDownloadSourceName } from '../../lib/modelDownloadName.js';
 import { prisma } from '../../lib/prisma.js';
 import { getAllSettings, getSetting } from '../../lib/settings.js';
+import { getInvisibleCategoryIdsForRequest } from '../../services/categoryAccess.js';
 import { withAssetVersion } from '../../services/gltfAsset.js';
 import { resolveDbModelDownloadTarget } from '../../services/modelDownloadTarget.js';
-import { asSingleString, hasShareAccess, SHARE_ACCESS_TOKEN_TTL_MS } from './common.js';
-import { getInvisibleCategoryIdsForRequest } from '../../services/categoryAccess.js';
 import { MODEL_STATUS } from '../../services/modelStatus.js';
+import { asSingleString, hasShareAccess, SHARE_ACCESS_TOKEN_TTL_MS } from './common.js';
 
 type ShareInfoCache = {
   allowDownload: boolean;
@@ -520,51 +520,74 @@ export function createPublicSharesRouter() {
       return;
     }
 
-    // Atomically claim one download slot before streaming.
-    // Use $transaction with row-level lock to prevent concurrent limit bypass.
-    let claimed = false;
-    if (share.downloadLimit > 0) {
-      await prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<Array<{ download_count: number }>>`
-          SELECT download_count FROM share_links WHERE id = ${share.id} FOR UPDATE
-        `;
-        if (locked.length > 0 && locked[0].download_count < share.downloadLimit) {
-          await tx.shareLink.update({ where: { id: share.id }, data: { downloadCount: { increment: 1 } } });
-          claimed = true;
-        }
-      });
-    } else {
-      await prisma.shareLink.update({ where: { id: share.id }, data: { downloadCount: { increment: 1 } } });
-      claimed = true;
-    }
-    if (!claimed) {
-      res.status(429).json({ detail: '下载次数已达上限' });
-      return;
+    // 同一下载器会话只计一次：浏览器/系统下载管理器对同一文件会发多次请求
+    // （Range 续传/中断重拉），按「分享+IP+5 分钟窗口」去重——否则限额 N 次的
+    // 分享被断 3 次续传就烧掉 3 个名额，可能只服务 1 个真实用户（可用性缺陷）。
+    // 与模型下载令牌的打点去重同款语义；Redis 抖动按首次处理（多计、不放行超额）。
+    const sessionKey = prefixedRedisKey(`share_dl_session:${share.id}:${req.ip || 'unknown'}`);
+    let countedThisSession = true;
+    try {
+      countedThisSession = (await redis.set(sessionKey, '1', 'EX', 300, 'NX')) === 'OK';
+    } catch {
+      countedThisSession = true;
     }
 
-    // Invalidate the cached share info so the remaining-download count stays accurate.
-    // 注意 key 带 v3 前缀（写入是 cache:share:info:v3:...，历史上曾漏写版本号导致余量长期显示旧值）
-    await cacheDel(`cache:share:info:v3:${token}`);
+    if (countedThisSession) {
+      // Atomically claim one download slot before streaming.
+      // Use $transaction with row-level lock to prevent concurrent limit bypass.
+      let claimed = false;
+      if (share.downloadLimit > 0) {
+        await prisma.$transaction(async (tx) => {
+          const locked = await tx.$queryRaw<Array<{ download_count: number }>>`
+            SELECT download_count FROM share_links WHERE id = ${share.id} FOR UPDATE
+          `;
+          if (locked.length > 0 && locked[0].download_count < share.downloadLimit) {
+            await tx.shareLink.update({ where: { id: share.id }, data: { downloadCount: { increment: 1 } } });
+            claimed = true;
+          }
+        });
+      } else {
+        await prisma.shareLink.update({ where: { id: share.id }, data: { downloadCount: { increment: 1 } } });
+        claimed = true;
+      }
+      if (!claimed) {
+        // 限额拒绝必须删除会话标记：否则被拒的首次请求烧掉标记，5 分钟内的
+        // 重试会跳过限额检查直接出流（与模型下载打点标记的教训同源）
+        try {
+          await redis.del(sessionKey);
+        } catch {
+          /* best-effort：删失败时窗口过期前可能少拦一次重试 */
+        }
+        res.status(429).json({ detail: '下载次数已达上限' });
+        return;
+      }
+
+      // Invalidate the cached share info so the remaining-download count stays accurate.
+      // 注意 key 带 v3 前缀（写入是 cache:share:info:v3:...，历史上曾漏写版本号导致余量长期显示旧值）
+      await cacheDel(`cache:share:info:v3:${token}`);
+    }
 
     // 分享下载同样计入全局统计：写下载事件流水 + 递增模型下载次数。
     // 统计失败不阻断下载本身（上方限额计数已独立完成）。
     try {
-      await prisma.$transaction([
-        prisma.downloadEvent.create({
-          data: {
-            modelId: share.modelId,
-            format: target.record?.format || model.originalFormat || model.format || 'unknown',
-            fileSize: target.record?.fileSize || 0,
-            source: 'share',
-            shareId: share.id,
-            device: deviceFromRequest(req),
-          },
-        }),
-        prisma.model.update({
-          where: { id: share.modelId },
-          data: { downloadCount: { increment: 1 } },
-        }),
-      ]);
+      if (countedThisSession) {
+        await prisma.$transaction([
+          prisma.downloadEvent.create({
+            data: {
+              modelId: share.modelId,
+              format: target.record?.format || model.originalFormat || model.format || 'unknown',
+              fileSize: target.record?.fileSize || 0,
+              source: 'share',
+              shareId: share.id,
+              device: deviceFromRequest(req),
+            },
+          }),
+          prisma.model.update({
+            where: { id: share.modelId },
+            data: { downloadCount: { increment: 1 } },
+          }),
+        ]);
+      }
     } catch (err) {
       logger.warn({ err, shareId: share.id }, '[shares] Failed to record share download event');
     }

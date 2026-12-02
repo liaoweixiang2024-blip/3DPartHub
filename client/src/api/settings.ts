@@ -1611,6 +1611,11 @@ export async function scanCleanup(): Promise<CleanupScanResult> {
 }
 
 export async function executeCleanup(targets: string[]): Promise<CleanupResult> {
-  const res = await client.post('/settings/cleanup/execute', { targets }, { timeout: 120000 });
+  // confirm 哨兵是服务端要求的协议级二次确认（UI 确认弹窗之外的防直调闸门）
+  const res = await client.post(
+    '/settings/cleanup/execute',
+    { targets, confirm: 'EXECUTE_CLEANUP' },
+    { timeout: 120000 },
+  );
   return unwrapResponse<CleanupResult>(res);
 }

@@ -5,6 +5,7 @@ import { NextFunction, Router, Response } from 'express';
 import multer from 'multer';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
 import { getBusinessConfig, labelFor } from '../../lib/businessConfig.js';
+import { checkRateLimit } from '../../lib/captcha.js';
 import { config } from '../../lib/config.js';
 import { createProtectedResourceToken, verifyProtectedResourceToken } from '../../lib/downloadTokenStore.js';
 import { logger } from '../../lib/logger.js';
@@ -43,9 +44,13 @@ function createTicketAttachmentUpload(maxBytes: number, allowedExts: string[]) {
         if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
         cb(null, dir);
       },
-      filename: (_req, file, cb) => {
+      filename: (req, file, cb) => {
         const ext = extname(file.originalname).toLowerCase();
-        cb(null, `${randomUUID().slice(0, 12)}${ext}`);
+        // 文件名嵌入工单 ID：附件与工单构造性绑定，GET 侧凭 `<ticketId>-` 前缀校验
+        // 归属，别的工单的文件名无法挂进本工单的 URL（归属校验见 GET 附件分支）
+        const resourceId = String(req.params?.id || '');
+        const boundPrefix = /^[a-f0-9-]{8,64}$/i.test(resourceId) ? `${resourceId}-` : '';
+        cb(null, `${boundPrefix}${randomUUID().slice(0, 12)}${ext}`);
       },
     }),
     limits: { fileSize: maxBytes },
@@ -167,10 +172,9 @@ function createTicketAttachmentUrl(
 
 function normalizeTicketAttachmentInput(ticketId: string, attachment: unknown): string | null {
   if (typeof attachment !== 'string' || !attachment.trim()) return null;
-  if (
-    !attachment.startsWith(`/api/tickets/${ticketId}/attachments/`) &&
-    !attachment.startsWith('/static/ticket-attachments/')
-  ) {
+  // 只接受本工单前缀的附件 URL（消息上传接口原样返回的形态）。/static 直链旁路
+  // 已移除——它允许把任意文件名挂进自己的消息，配合 GET 侧归属校验形成交叉越权
+  if (!attachment.startsWith(`/api/tickets/${ticketId}/attachments/`)) {
     return null;
   }
   return ticketAttachmentUrl(ticketId, attachment);
@@ -226,6 +230,13 @@ export function createSupportTicketRouter() {
       }
 
       try {
+        // 并发双击防抖：NX 锁 2 秒——查重是「先查后建」，纯查重挡不住毫秒级竞态窗口，
+        // 两个并发请求只放行一个进创建
+        if (!(await checkRateLimit(`ticket_create:${req.user!.userId}`, 2))) {
+          discardUploads();
+          res.status(429).json({ detail: '请求正在处理，请稍候重试' });
+          return;
+        }
         const { ticketClassifications } = await getBusinessConfig();
         const enabledClassifications = ticketClassifications
           .filter((item) => item.enabled !== false)
@@ -397,6 +408,28 @@ export function createSupportTicketRouter() {
       const { ticketStatuses, ticketClassifications } = await getBusinessConfig();
       if (!ticketStatuses.some((item) => item.value === status)) {
         res.status(400).json({ detail: '无效状态' });
+        return;
+      }
+      const existing = await prisma.supportTicket.findUnique({
+        where: { id: req.params.id as string },
+        include: { user: { select: { username: true } } },
+      });
+      if (!existing) {
+        res.status(404).json({ detail: '工单不存在' });
+        return;
+      }
+      // 同状态短路：重复设置同一状态不更新、不给用户重复发通知+邮件（与询价单一致）
+      if (existing.status === status) {
+        res.json(existing);
+        return;
+      }
+      // 终态不可逆：已关闭/已解决的工单不能改回其他状态（与消息/附件上传的终态口径一致），
+      // 否则误操作或脚本可复活已终结工单并反复触发通知
+      const terminalStatuses = new Set(ticketStatuses.filter((item) => item.terminal).map((item) => item.value));
+      terminalStatuses.add('closed');
+      terminalStatuses.add('resolved');
+      if (terminalStatuses.has(existing.status)) {
+        res.status(400).json({ detail: '该工单已终结，状态不可再变更' });
         return;
       }
       const ticket = await prisma.supportTicket.update({
@@ -571,6 +604,20 @@ export function createSupportTicketRouter() {
         await sendResourceError(req, res, 403, '您没有查看该附件的权限', { htmlTitle: '无权访问' });
         return;
       }
+      // 附件归属绑定：上面的属主校验只证明「你有权访问这个工单」，还需证明「这个
+      // 文件确实属于这个工单」——否则把自己工单的 URL 换成别人的附件文件名即可读
+      // 他人附件。新附件文件名以 `<ticketId>-` 开头（上传时构造性绑定）；旧附件
+      // （历史 12 位随机名）回退校验文件名确实出现在本工单某条消息的附件 URL 中。
+      if (!fileName.startsWith(`${ticketId}-`)) {
+        const referenced = await prisma.ticketMessage.findFirst({
+          where: { ticketId, attachment: { contains: fileName } },
+          select: { id: true },
+        });
+        if (!referenced) {
+          await sendResourceError(req, res, 403, '您没有查看该附件的权限', { htmlTitle: '无权访问' });
+          return;
+        }
+      }
 
       const filePath = join(process.cwd(), config.staticDir, 'ticket-attachments', fileName);
       if (!existsSync(filePath)) {
@@ -624,20 +671,21 @@ export function createSupportTicketRouter() {
           res.status(400).json({ detail: '该工单已关闭，无法发送消息' });
           return;
         }
-        if (cleanContent && !normalizedAttachment) {
-          const duplicateMessage = await prisma.ticketMessage.findFirst({
-            where: {
-              ticketId,
-              userId: req.user!.userId,
-              content: cleanContent,
-              createdAt: { gte: duplicateSince(MESSAGE_DUPLICATE_WINDOW_MS) },
-            },
-            select: { id: true },
-          });
-          if (duplicateMessage) {
-            res.status(409).json({ detail: '相同内容刚刚已发送，请勿重复提交' });
-            return;
-          }
+        // 去重覆盖纯文本与附件消息：附件消息重复提交同样会给全部管理员连发
+        // 通知+邮件（纯附件消息 content 为空串，附件 URL 相同即视为重复）
+        const duplicateMessage = await prisma.ticketMessage.findFirst({
+          where: {
+            ticketId,
+            userId: req.user!.userId,
+            content: cleanContent,
+            attachment: normalizedAttachment,
+            createdAt: { gte: duplicateSince(MESSAGE_DUPLICATE_WINDOW_MS) },
+          },
+          select: { id: true },
+        });
+        if (duplicateMessage) {
+          res.status(409).json({ detail: '相同内容刚刚已发送，请勿重复提交' });
+          return;
         }
         let newStatus: string | null = null;
         if (isAdmin) {

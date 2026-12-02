@@ -1,12 +1,16 @@
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Prisma } from '@prisma/client';
 import { Router, Response } from 'express';
 import { getBusinessConfig, labelFor } from '../../lib/businessConfig.js';
+import { config } from '../../lib/config.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { requestSiteUrl } from '../../lib/requestSiteUrl.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
 import { createNotification } from '../notifications.js';
 import { adminOnly, param } from './common.js';
+import { inquiryAttachmentFileName } from './userInquiries.js';
 
 const SALES_ASSIGNMENT_MODES = new Set(['manual', 'default', 'auto', 'region', 'channel']);
 const SALES_CHANNELS = new Set(['online', 'offline']);
@@ -368,15 +372,35 @@ export function createAdminInquiriesRouter() {
     if (!adminOnly(req, res)) return;
     try {
       const id = param(req, 'id');
-      const inquiry = await prisma.inquiry.findUnique({ where: { id }, select: { id: true } });
+      const inquiry = await prisma.inquiry.findUnique({
+        where: { id },
+        select: { id: true, messages: { select: { attachment: true } } },
+      });
       if (!inquiry) {
         res.status(404).json({ detail: '询价单不存在' });
         return;
       }
+      // 删库前先收集附件文件名（级联删消息后就拿不到了），事务成功后回收磁盘文件
+      // ——与工单删除的附件回收逻辑一致，否则 inquiry-attachments/ 下的文件全部残留
+      const attachmentNames = Array.from(
+        new Set(
+          inquiry.messages
+            .map((message) => inquiryAttachmentFileName(message.attachment))
+            .filter((fileName): fileName is string => Boolean(fileName)),
+        ),
+      );
       await prisma.$transaction([
         prisma.notification.deleteMany({ where: { type: 'inquiry', relatedId: id } }),
         prisma.inquiry.delete({ where: { id } }),
       ]);
+      for (const fileName of attachmentNames) {
+        const filePath = join(process.cwd(), config.staticDir, 'inquiry-attachments', fileName);
+        try {
+          rmSync(filePath, { force: true });
+        } catch (err) {
+          logger.warn({ err, filePath }, '[Inquiries] Attachment cleanup failed');
+        }
+      }
       res.json({ ok: true });
     } catch (err: unknown) {
       if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'P2025') {

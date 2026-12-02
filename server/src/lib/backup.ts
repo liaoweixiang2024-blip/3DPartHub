@@ -3014,6 +3014,30 @@ export function startRestoreJobFromFile(archPath: string, removeAfter = true, us
 
 async function runRestoreFromFile(job: RestoreJob, archPath: string, removeAfter: boolean) {
   try {
+    // 来源真实性校验（与「备份记录恢复」路径口径对齐）：导入归档若带本系统的
+    // meta 边车（服务器本地备份目录内的 <id>.json），先校验 SHA256+HMAC 签名；
+    // 无边车的外部归档无法验签——在任务日志显式标注「来源未校验」，
+    // 不再无提示地整库覆盖（导入可写任意 users 表，信任边界必须留痕）
+    const sidecarPath = /\.[a-z0-9]+$/i.test(archPath) ? archPath.replace(/\.(tar\.gz|tgz)$/i, '.json') : '';
+    let record: BackupRecord | null = null;
+    if (sidecarPath && existsSync(sidecarPath)) {
+      try {
+        record = JSON.parse(readFileSync(sidecarPath, 'utf-8')) as BackupRecord;
+      } catch {
+        record = null;
+      }
+    }
+    if (record?.archiveSha256 && record.archiveSignature) {
+      addLog(job, '正在校验导入备份 SHA256...');
+      const actualSha256 = await sha256File(archPath);
+      if (actualSha256 !== record.archiveSha256) {
+        throw new Error('导入备份 SHA256 与边车记录不一致，可能已损坏或被替换，已中止恢复');
+      }
+      assertBackupSignature(record, actualSha256);
+      addLog(job, '导入备份 SHA256+签名校验通过（来源：本系统备份）');
+    } else {
+      addLog(job, '⚠ 导入归档无有效签名边车：内部完整性（SHA256）会校验，但来源真实性无法验证——请确认你信任该文件来源');
+    }
     await runRestoreAutoFromArchive(job, archPath, removeAfter);
   } catch (err: unknown) {
     const message = getErrorMessage(err) || '恢复失败';

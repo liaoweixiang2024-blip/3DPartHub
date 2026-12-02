@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Router, Response } from 'express';
+import { DEFAULT_UPLOAD_POLICY } from '../../lib/businessConfig.js';
 import { cacheGetOrSet, TTL } from '../../lib/cache.js';
 import { config } from '../../lib/config.js';
 import { getMaintenanceStatus } from '../../lib/maintenance.js';
-import { DEFAULT_UPLOAD_POLICY } from '../../lib/businessConfig.js';
 import {
   buildFooterCopyright,
   buildModelDetailCopyright,
@@ -16,7 +16,7 @@ import {
   normalizeFooterLinksSetting,
 } from '../../lib/settings.js';
 import { getLocalVersion } from '../../lib/update.js';
-import { authMiddleware } from '../../middleware/auth.js';
+import { authMiddleware, getVerifiedRequestUser, type AuthRequest } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/rbac.js';
 
 function readTtlSeconds(value: unknown, fallback: number): number {
@@ -170,7 +170,7 @@ export function createSettingsPublicRouter() {
   });
 
   // Public: get non-sensitive settings
-  router.get('/api/settings/public', async (_req, res: Response) => {
+  router.get('/api/settings/public', async (req, res: Response) => {
     // Prevent browser/CDN caching of config - always revalidate
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.set('Pragma', 'no-cache');
@@ -337,7 +337,9 @@ export function createSettingsPublicRouter() {
             ticket_classifications: all.ticket_classifications ?? '',
             support_process_steps: all.support_process_steps ?? '',
             nav_user_items: all.nav_user_items ?? '',
-            nav_admin_items: all.nav_admin_items ?? '',
+            // 管理导航结构（admin 菜单项 label/路径）不进共享缓存下发——此处恒为
+            // 空串；请求方为 ADMIN 时在缓存外逐请求补真实值（见下方 res.json 前）
+            nav_admin_items: '',
             nav_items: all.nav_items ?? '',
             nav_mobile_items: all.nav_mobile_items ?? '',
             upload_policy: effectiveUploadPolicyJson(all.upload_policy, {
@@ -367,7 +369,18 @@ export function createSettingsPublicRouter() {
         },
       );
       res.set('X-Cache', hit ? 'HIT' : 'MISS');
-      res.json(result);
+      // 管理导航仅 ADMIN 可见：匿名/普通用户拿到空串（客户端迁移逻辑视为未配置），
+      // 管理导航结构不再对公开访客暴露
+      const payload = { ...result };
+      try {
+        const viewer = await getVerifiedRequestUser(req as AuthRequest);
+        if (viewer?.payload.role === 'ADMIN') {
+          payload.nav_admin_items = (await getAllSettings()).nav_admin_items ?? '';
+        }
+      } catch {
+        /* 鉴权服务异常按匿名处理 */
+      }
+      res.json(payload);
     } catch {
       res.json({
         allow_register: true,

@@ -3,7 +3,7 @@ import { Router, type Request } from 'express';
 import { getBusinessConfig } from '../../lib/businessConfig.js';
 import { cacheGetOrSet, resolveCacheTtl, TTL } from '../../lib/cache.js';
 import { logger } from '../../lib/logger.js';
-import { buildModelMatchMap } from '../../lib/modelMatch.js';
+import { buildModelMatchMap, filterModelMatchByVisibility } from '../../lib/modelMatch.js';
 import { prisma } from '../../lib/prisma.js';
 import { numericValue, optionalString, stringArray } from '../../lib/requestValidation.js';
 import { normalizeSearchParam, searchCacheToken } from '../../lib/searchQuery.js';
@@ -212,8 +212,10 @@ export function createSelectionPublicRouter() {
         ]);
 
         const modelNos = selectionEnableMatch ? (items.map((p) => p.modelNo).filter(Boolean) as string[]) : [];
+        // 受限分类模型按请求身份过滤后才能进响应（防 id/缩略图存在性旁路泄露）
+        const matchViewer = (await getVerifiedRequestUser(req as AuthRequest))?.payload ?? null;
         const modelMap = selectionEnableMatch
-          ? await buildModelMatchMap(modelNos)
+          ? await filterModelMatchByVisibility(await buildModelMatchMap(modelNos), matchViewer)
           : new Map<string, { id: string; thumbnailUrl: string | null }>();
 
         /* 画册解析（与 filter 路由同规则，但结果跨分类——每个产品按自己分类解析）：
@@ -362,7 +364,9 @@ export function createSelectionPublicRouter() {
     if (!(await requireBrowseAccess(req, res, 'require_login_selection'))) return;
     try {
       const modelNos = stringArray(req.body?.modelNos, { limit: 500, maxLength: 200 });
-      const modelMap = await buildModelMatchMap(modelNos);
+      // 受限分类模型按请求身份过滤后才能进响应（防 id/缩略图存在性旁路泄露）
+      const matchViewer = (await getVerifiedRequestUser(req as AuthRequest))?.payload ?? null;
+      const modelMap = await filterModelMatchByVisibility(await buildModelMatchMap(modelNos), matchViewer);
       res.json(Object.fromEntries(modelMap.entries()));
     } catch (err) {
       logger.error({ err }, '[Selections] Match models error');
@@ -680,8 +684,10 @@ export function createSelectionPublicRouter() {
 
           // Auto-match models by modelNo -> partNumber (fuzzy)
           const modelNos = includeMatch ? (items.map((p) => p.modelNo).filter(Boolean) as string[]) : [];
+          // 受限分类模型按请求身份过滤后才能进响应（防 id/缩略图存在性旁路泄露）
+          const matchViewer = (await getVerifiedRequestUser(req as AuthRequest))?.payload ?? null;
           const modelMap = includeMatch
-            ? await buildModelMatchMap(modelNos)
+            ? await filterModelMatchByVisibility(await buildModelMatchMap(modelNos), matchViewer)
             : new Map<string, { id: string; thumbnailUrl: string | null }>();
 
           return {

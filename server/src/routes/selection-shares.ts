@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { getBusinessConfig } from '../lib/businessConfig.js';
 import { createLogger } from '../lib/logger.js';
-import { buildModelMatchMap } from '../lib/modelMatch.js';
+import { buildModelMatchMap, filterModelMatchByVisibility } from '../lib/modelMatch.js';
 import { prisma } from '../lib/prisma.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { optionCatalogUrl } from './selections/common.js';
@@ -43,6 +43,35 @@ router.post('/api/selection-shares', authMiddleware, async (req: AuthRequest, re
     }
 
     const token = randomBytes(12).toString('hex');
+
+    // 短窗幂等：双击/重试重复提交同一规格时直接返回已存在的分享（规格串比对请求
+    // 原文——同一次双击的请求体逐字节一致），不再落重复行
+    const specsKey = JSON.stringify(specs);
+    const DUPLICATE_WINDOW_MS = 30_000;
+    const recentShares = await prisma.selectionShare.findMany({
+      where: {
+        createdById: userId,
+        categorySlug,
+        createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+      },
+      select: { id: true, token: true, specs: true },
+    });
+    const duplicate = recentShares.find((row) => JSON.stringify(row.specs) === specsKey);
+    if (duplicate) {
+      res.json({ success: true, data: { id: duplicate.id, token: duplicate.token } });
+      return;
+    }
+
+    // 每用户每日配额：此前无去重无上限，脚本可无限刷分享行
+    const DAILY_SHARE_LIMIT = 100;
+    const last24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentCount = await prisma.selectionShare.count({
+      where: { createdById: userId, createdAt: { gte: last24h } },
+    });
+    if (recentCount >= DAILY_SHARE_LIMIT) {
+      res.status(429).json({ detail: '分享创建过于频繁，请明天再试' });
+      return;
+    }
 
     const share = await prisma.selectionShare.create({
       data: {
@@ -114,8 +143,9 @@ router.get('/api/selection-shares/:token', async (req: Request, res: Response) =
     // Auto-match models (fuzzy, prefer primary version)
     const { selectionEnableMatch } = await getBusinessConfig();
     const modelNos = selectionEnableMatch ? (products.map((p) => p.modelNo).filter(Boolean) as string[]) : [];
+    // 分享页按匿名口径过滤：受限分类模型的 id/缩略图不进响应（防存在性旁路泄露）
     const modelMap = selectionEnableMatch
-      ? await buildModelMatchMap(modelNos)
+      ? await filterModelMatchByVisibility(await buildModelMatchMap(modelNos))
       : new Map<string, { id: string; thumbnailUrl: string | null }>();
 
     /* 画册解析（与 filter 路由同规则）：选项级 optionCatalogs 命中 → 分类自带 catalogPdf

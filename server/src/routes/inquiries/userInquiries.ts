@@ -5,6 +5,7 @@ import { NextFunction, Router, Response } from 'express';
 import multer from 'multer';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
 import { getBusinessConfig } from '../../lib/businessConfig.js';
+import { checkRateLimit } from '../../lib/captcha.js';
 import { config } from '../../lib/config.js';
 import { createProtectedResourceToken, verifyProtectedResourceToken } from '../../lib/downloadTokenStore.js';
 import { logger } from '../../lib/logger.js';
@@ -42,9 +43,13 @@ function createInquiryAttachmentUpload(maxBytes: number, allowedExts: string[]) 
         if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
         cb(null, dir);
       },
-      filename: (_req, file, cb) => {
+      filename: (req, file, cb) => {
         const ext = extname(file.originalname).toLowerCase();
-        cb(null, `${randomUUID().slice(0, 12)}${ext}`);
+        // 文件名嵌入询价单 ID：附件与询价单构造性绑定，GET 侧凭 `<inquiryId>-` 前缀
+        // 校验归属，别的询价单的文件名无法挂进本询价单的 URL（归属校验见 GET 附件分支）
+        const resourceId = String(req.params?.id || '');
+        const boundPrefix = /^[a-f0-9-]{8,64}$/i.test(resourceId) ? `${resourceId}-` : '';
+        cb(null, `${boundPrefix}${randomUUID().slice(0, 12)}${ext}`);
       },
     }),
     limits: { fileSize: maxBytes },
@@ -125,7 +130,7 @@ function inquiryItemSignature(items: NormalizedCreateInquiryItem[]) {
   );
 }
 
-function inquiryAttachmentFileName(attachment: string | null | undefined): string | null {
+export function inquiryAttachmentFileName(attachment: string | null | undefined): string | null {
   if (!attachment) return null;
   const fileName = basename(attachment.split(/[?#]/)[0]);
   if (!fileName || fileName === '.' || fileName === '..') return null;
@@ -162,10 +167,9 @@ function createInquiryAttachmentUrl(
 
 function normalizeInquiryAttachmentInput(inquiryId: string, attachment: unknown): string | null {
   if (typeof attachment !== 'string' || !attachment.trim()) return null;
-  if (
-    !attachment.startsWith(`/api/inquiries/${inquiryId}/attachments/`) &&
-    !attachment.startsWith('/static/inquiry-attachments/')
-  ) {
+  // 只接受本询价单前缀的附件 URL（消息上传接口原样返回的形态）。/static 直链旁路
+  // 已移除——它允许把任意文件名挂进自己的消息，配合 GET 侧归属校验形成交叉越权
+  if (!attachment.startsWith(`/api/inquiries/${inquiryId}/attachments/`)) {
     return null;
   }
   return inquiryAttachmentUrl(inquiryId, attachment);
@@ -239,6 +243,13 @@ export function createUserInquiriesRouter() {
         return;
       }
       const requestItems = items as Array<Record<string, unknown>>;
+
+      // 并发双击防抖：NX 锁 2 秒——查重是「先查后建」，纯查重挡不住毫秒级竞态窗口，
+      // 两个并发请求只放行一个进创建
+      if (!(await checkRateLimit(`inquiry_create:${req.user!.userId}`, 2))) {
+        res.status(429).json({ detail: '请求正在处理，请稍候重试' });
+        return;
+      }
 
       const currentUser = await prisma.user.findUnique({
         where: { id: req.user!.userId },
@@ -613,6 +624,20 @@ export function createUserInquiriesRouter() {
         await sendResourceError(req, res, 403, '您没有查看该附件的权限', { htmlTitle: '无权访问' });
         return;
       }
+      // 附件归属绑定：属主校验只证明「你有权访问这个询价单」，还需证明「这个文件
+      // 确实属于这个询价单」——否则把自己的 URL 换成别人的附件文件名即可读他人附件。
+      // 新附件文件名以 `<inquiryId>-` 开头（上传时构造性绑定）；旧附件（历史 12 位
+      // 随机名）回退校验文件名确实出现在本询价单某条消息的附件 URL 中。
+      if (!fileName.startsWith(`${inquiryId}-`)) {
+        const referenced = await prisma.inquiryMessage.findFirst({
+          where: { inquiryId, attachment: { contains: fileName } },
+          select: { id: true },
+        });
+        if (!referenced) {
+          await sendResourceError(req, res, 403, '您没有查看该附件的权限', { htmlTitle: '无权访问' });
+          return;
+        }
+      }
 
       const filePath = join(process.cwd(), config.staticDir, 'inquiry-attachments', fileName);
       if (!existsSync(filePath)) {
@@ -663,12 +688,15 @@ export function createUserInquiriesRouter() {
         }
 
         const isAdmin = req.user!.role === 'ADMIN';
-        if (cleanContent && !normalizedAttachment) {
+        // 去重覆盖纯文本与附件消息：附件消息重复提交同样会给全部管理员连发
+        // 通知+邮件（纯附件消息 content 为空串，附件 URL 相同即视为重复）
+        {
           const duplicateMessage = await prisma.inquiryMessage.findFirst({
             where: {
               inquiryId: id,
               userId: req.user!.userId,
               content: cleanContent,
+              attachment: normalizedAttachment,
               createdAt: { gte: duplicateSince(MESSAGE_DUPLICATE_WINDOW_MS) },
             },
             select: { id: true },

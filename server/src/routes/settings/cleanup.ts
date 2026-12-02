@@ -1,14 +1,38 @@
 import { readdirSync, statSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Router, Response } from 'express';
+import {
+  getActiveBackupJob,
+  getActiveImportSaveJob,
+  getActiveRestoreJob,
+  getActiveVerifyJob,
+} from '../../lib/backup.js';
 import { config } from '../../lib/config.js';
 import { getErrorMessage } from '../../lib/http.js';
 import { createLogger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
-import { adminOnly } from './common.js';
+import { adminOnly, asSingleString } from './common.js';
 
 const log = createLogger({ component: 'cleanup' });
+
+/** 执行清理的协议级二次确认值（客户端确认弹窗已有，此值防绕过 UI 直调接口） */
+const CLEANUP_EXECUTE_CONFIRM_VALUE = 'EXECUTE_CLEANUP';
+/** 孤儿判定年龄下限（天）：转换管线是「先落盘后写库」，窗口内的新文件不当孤立删除 */
+const ORPHAN_MIN_AGE_DAYS = 0.25;
+
+function readDangerousConfirm(req: AuthRequest): string {
+  const body = req.body as Record<string, unknown> | undefined;
+  const fromBody = asSingleString(body?.confirm);
+  if (fromBody) return fromBody;
+  return req.get('x-danger-confirm') || '';
+}
+
+function requireDangerousConfirm(req: AuthRequest, res: Response, expected: string, label: string): boolean {
+  if (readDangerousConfirm(req) === expected) return true;
+  res.status(400).json({ detail: `${label}需要二次确认，请刷新页面后重试` });
+  return false;
+}
 
 export function createSettingsCleanupRouter() {
   const router = Router();
@@ -112,6 +136,8 @@ export function createSettingsCleanupRouter() {
       const modelsDir = join(staticDir, 'models');
       const allModelFiles = collectFiles(modelsDir, false);
       const orphanModels = allModelFiles.filter((f) => {
+        // 年龄下限：转换管线「先落盘后写库」窗口内的新文件不当孤立（其余类别同理）
+        if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
         const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
         const cleanRel = rel.split('?')[0];
         // Keep if referenced by any model gltfUrl or version fileKey
@@ -129,6 +155,7 @@ export function createSettingsCleanupRouter() {
       const thumbsDir = join(staticDir, 'thumbnails');
       const allThumbs = collectFiles(thumbsDir, false);
       const orphanThumbs = allThumbs.filter((f) => {
+        if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
         const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
         if (dbThumbnails.has(rel)) return false;
         const base = f.slice(thumbsDir.length + 1);
@@ -142,6 +169,7 @@ export function createSettingsCleanupRouter() {
       const originalsDir = join(staticDir, 'originals');
       const allOriginals = collectFiles(originalsDir, false);
       const orphanOriginals = allOriginals.filter((f) => {
+        if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
         const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
         if (dbUploadPaths.has(rel)) return false;
         const base = f.slice(originalsDir.length + 1);
@@ -155,6 +183,7 @@ export function createSettingsCleanupRouter() {
       const drawingsDir = join(staticDir, 'drawings');
       const allDrawings = collectFiles(drawingsDir, false);
       const orphanDrawings = allDrawings.filter((f) => {
+        if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
         const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
         if (dbDrawingUrls.has(rel.split('?')[0])) return false;
         const base = f.slice(drawingsDir.length + 1);
@@ -229,6 +258,17 @@ export function createSettingsCleanupRouter() {
       }
     }
 
+    // 备份/恢复/导入任务进行中不执行清理：恢复处于文件替换阶段时 DB 引用未就绪、
+    // 上传管线先落盘后写库——刚落盘的新文件会被误判为孤立文件永久删除
+    const activeJob = getActiveBackupJob() || getActiveRestoreJob() || getActiveVerifyJob() || getActiveImportSaveJob();
+    if (activeJob) {
+      res.status(409).json({ detail: '备份任务正在进行中，请等待完成后再执行清理', jobId: activeJob.id });
+      return;
+    }
+
+    // 批量删除必须带协议级二次确认（与删除/恢复备份同款语义；客户端已有确认弹窗）
+    if (!requireDangerousConfirm(req, res, CLEANUP_EXECUTE_CONFIRM_VALUE, '执行清理')) return;
+
     try {
       const cwd = process.cwd();
       const staticDir = join(cwd, config.staticDir);
@@ -293,6 +333,7 @@ export function createSettingsCleanupRouter() {
       if (targets.includes('orphan_models')) {
         const all = collectFiles(modelsDir, false);
         const orphans = all.filter((f) => {
+          if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
           const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
           if (dbGltfUrls.has(rel) || dbVersionKeys.has(rel)) return false;
           const modelId = f.slice(modelsDir.length + 1).split(/[._/]/)[0];
@@ -304,6 +345,7 @@ export function createSettingsCleanupRouter() {
       if (targets.includes('orphan_thumbnails')) {
         const all = collectFiles(thumbsDir, false);
         const orphans = all.filter((f) => {
+          if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
           const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
           if (dbThumbnails.has(rel)) return false;
           const modelId = f.slice(thumbsDir.length + 1).split(/[._]/)[0];
@@ -315,6 +357,7 @@ export function createSettingsCleanupRouter() {
       if (targets.includes('orphan_originals')) {
         const all = collectFiles(originalsDir, false);
         const orphans = all.filter((f) => {
+          if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
           const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
           if (dbUploadPaths.has(rel)) return false;
           const modelId = f.slice(originalsDir.length + 1).split(/[._]/)[0];
@@ -327,6 +370,7 @@ export function createSettingsCleanupRouter() {
         const drawingsDir = join(staticDir, 'drawings');
         const all = collectFiles(drawingsDir, false);
         const orphans = all.filter((f) => {
+          if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
           const rel = ('/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/')).split('?')[0];
           if (dbDrawingUrls.has(rel)) return false;
           const modelId = f.slice(drawingsDir.length + 1).split(/[._/]/)[0];

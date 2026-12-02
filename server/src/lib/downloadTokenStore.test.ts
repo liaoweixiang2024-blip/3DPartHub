@@ -14,7 +14,8 @@ const {
   createModelDownloadToken,
   createProtectedResourceToken,
   claimModelDownloadRecordMark,
-  releaseModelDownloadRecordMark,
+  isModelDownloadRecordRejected,
+  markModelDownloadRecordRejected,
   consumeProtectedResourceToken,
   verifyModelDownloadToken,
   verifyProtectedResourceToken,
@@ -53,26 +54,28 @@ test('model download tokens are reusable within TTL and bound to payload', async
   }
 });
 
-test('record mark is claimed once per token and releasable after limit rejection', async () => {
+test('record mark is claimed once per token and rejected-terminal after limit rejection', async () => {
   const created = await createModelDownloadToken({
     modelId: 'model-2',
     format: 'original',
   });
 
   // 第一个到达的请求赢得打点权
-  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), true);
+  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), 'claimed');
   // 同令牌的后续请求（下载器二次拉取）不再重复打点
-  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), false);
-  // 每日限额拒绝时归还标记，重试请求需重新过限额检查
-  releaseModelDownloadRecordMark(created.token);
-  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), true);
+  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), 'marked');
+  // 每日限额拒绝：写 rejected 终态——同令牌后续请求一律拒绝，
+  // 不得再以「已打点」跳过限额检查白嫖文件流
+  markModelDownloadRecordRejected(created.token, created.expiresAt);
+  assert.equal(claimModelDownloadRecordMark(created.token, created.expiresAt), 'rejected');
+  assert.equal(isModelDownloadRecordRejected(created.token), true);
 });
 
 test('invalid token names are rejected', () => {
   assert.equal(verifyModelDownloadToken('../not-a-token'), null);
   assert.equal(verifyModelDownloadToken('short'), null);
-  assert.equal(claimModelDownloadRecordMark('../not-a-token', Date.now() + 60_000), false);
-  assert.equal(claimModelDownloadRecordMark('short', Date.now() + 60_000), false);
+  assert.equal(claimModelDownloadRecordMark('../not-a-token', Date.now() + 60_000), 'marked');
+  assert.equal(claimModelDownloadRecordMark('short', Date.now() + 60_000), 'marked');
   assert.equal(consumeProtectedResourceToken('../not-a-token', 'backup-download', 'backup-1'), null);
   assert.equal(consumeProtectedResourceToken('short', 'backup-download', 'backup-1'), null);
 });

@@ -129,7 +129,13 @@ export async function createModelDownloadUrl(
 ): Promise<string> {
   await requireDownloadAuth();
 
-  const { data } = await client.post('/downloads/model-token', { modelId, format });
+  // noRecord 走令牌请求体（服务端核实确有历史下载记录后写入令牌），
+  // 不再以 URL 查询参数传给下载端点——查询参数通道已服务端废除
+  const { data } = await client.post('/downloads/model-token', {
+    modelId,
+    format,
+    ...(options.noRecord ? { noRecord: true } : {}),
+  });
   const created = unwrapApiData<{ token: string }>(data);
   if (!created?.token) throw new Error(tDownload('browserDownload.createTokenFailed', '创建下载令牌失败'));
 
@@ -137,7 +143,6 @@ export async function createModelDownloadUrl(
     format,
     download_token: created.token,
   });
-  if (options.noRecord) params.set('no_record', '1');
   return `/api/models/${encodeURIComponent(modelId)}/download?${params.toString()}`;
 }
 

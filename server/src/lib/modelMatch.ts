@@ -1,7 +1,11 @@
+import { getInvisibleCategoryIds } from '../services/categoryAccess.js';
+import { MODEL_STATUS } from '../services/modelStatus.js';
 import { cacheGetOrSet, TTL } from './cache.js';
 import { prisma } from './prisma.js';
 
-type MatchIndexEntry = [string, { id: string; thumbnailUrl: string | null }];
+export type ModelMatchValue = { id: string; thumbnailUrl: string | null };
+
+type MatchIndexEntry = [string, ModelMatchValue];
 
 /**
  * Normalize a string for fuzzy matching:
@@ -23,18 +27,18 @@ function normalizePN(s: string): string {
  * 宁可不配（结果卡不显示 3D 缩略图）不可错配。
  */
 export async function buildModelMatchMap(modelNos: string[]) {
-  const result = new Map<string, { id: string; thumbnailUrl: string | null }>();
+  const result = new Map<string, ModelMatchValue>();
 
   if (modelNos.length === 0) return result;
 
   const { value: matchIndex } = await cacheGetOrSet<MatchIndexEntry[]>(
-    'cache:models:match-index:v4',
+    'cache:models:match-index:v5',
     TTL.MODEL_MATCH_INDEX,
     buildModelMatchIndex,
     { lockTtlMs: 30_000, waitTimeoutMs: 20_000, pollMs: 50 },
   );
 
-  const normMap = new Map<string, { id: string; thumbnailUrl: string | null }>(matchIndex);
+  const normMap = new Map<string, ModelMatchValue>(matchIndex);
 
   for (const raw of modelNos) {
     const exact = normMap.get(normalizePN(raw));
@@ -44,8 +48,36 @@ export async function buildModelMatchMap(modelNos: string[]) {
   return result;
 }
 
+/**
+ * 按请求方可见性过滤匹配结果：受限分类下的模型不进响应——匹配值虽只有 id/缩略图，
+ * 但受限模型的「存在、型号、外观」同样不该对无权访客泄露（模型详情/下载本就 404，
+ * 匹配结果不能成为旁路）。viewer 传当前请求身份（匿名传 null），就地删除并返回 map。
+ */
+export async function filterModelMatchByVisibility(
+  map: Map<string, ModelMatchValue>,
+  viewer: { role?: string | null; userId?: string | null } | null = {},
+): Promise<Map<string, ModelMatchValue>> {
+  if (map.size === 0) return map;
+  const invisibleCategories = await getInvisibleCategoryIds(viewer?.role ?? null, viewer?.userId ?? null);
+  if (invisibleCategories.size === 0) return map;
+  const matchedIds = Array.from(new Set(Array.from(map.values()).map((m) => m.id)));
+  const restrictedModels = await prisma.model.findMany({
+    where: { id: { in: matchedIds }, categoryId: { in: Array.from(invisibleCategories) } },
+    select: { id: true },
+  });
+  if (restrictedModels.length === 0) return map;
+  const restrictedIds = new Set(restrictedModels.map((m) => m.id));
+  for (const [key, value] of map) {
+    if (restrictedIds.has(value.id)) map.delete(key);
+  }
+  return map;
+}
+
 async function buildModelMatchIndex(): Promise<MatchIndexEntry[]> {
   const allModels = await prisma.model.findMany({
+    // 只索引已完成模型：未完成/下架模型本就不可见不可下载，进索引会把
+    // id+缩略图泄露到匿名分享页/公开向导页的匹配结果里
+    where: { status: MODEL_STATUS.COMPLETED },
     select: { id: true, name: true, thumbnailUrl: true, groupId: true },
   });
 
