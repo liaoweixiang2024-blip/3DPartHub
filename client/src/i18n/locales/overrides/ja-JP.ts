@@ -283,6 +283,8 @@ export const jaJPTranslation: TranslationMap = {
     progressWithTotal: 'ダウンロード中… {{loaded}} / {{total}}',
     stepFileHint:
       'ファイルはブラウザのダウンロード先に保存されました。「このファイルを開けません」と表示されても無視できます——STEP は CAD 形式ですので、3D ソフトで開いてください',
+    shareFailedZip: '共有パネルを開けませんでした。「ZIP でダウンロード」をお試しください',
+    downloadAsZip: 'ZIP でダウンロード',
   },
   pdfViewer: {
     backHome: 'ホームへ戻る',

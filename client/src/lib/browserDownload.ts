@@ -450,7 +450,10 @@ let activeVendorOverlay: HTMLElement | null = null;
  *  都在当前文档内渲染。分享面板必须由用户手势触发——fetch 完成后自动调
  *  navigator.share 会被 iOS 以缺少 transient activation 拒绝，卡片按钮的点击
  *  正是这个手势。 */
-function presentVendorDownloadOverlay(initialMessage: string): VendorDownloadOverlay {
+function presentVendorDownloadOverlay(
+  initialMessage: string,
+  options: { zipHref?: string } = {},
+): VendorDownloadOverlay {
   activeVendorOverlay?.remove();
   const container = document.createElement('div');
   container.setAttribute('role', 'dialog');
@@ -470,8 +473,20 @@ function presentVendorDownloadOverlay(initialMessage: string): VendorDownloadOve
     const size = escapeHtml(formatFileSize(blob.size));
     const hint = escapeHtml(tDownload('browserDownload.chooseShareTarget', '请选择“存储到文件”或分享目标'));
     const saveLabel = escapeHtml(tDownload('browserDownload.saveOrShare', '保存到文件 / 分享'));
-    const directLabel = escapeHtml(tDownload('browserDownload.directDownload', '直接下载'));
-    const failText = escapeHtml(tDownload('browserDownload.shareFailed', '无法打开分享面板，请点“直接下载”重试'));
+    // iOS UC 对 blob 交付整体静默吞掉（连拒收弹窗都没有），「直接下载」在它上面必死；
+    // 提供了 zipHref（服务端 wrap=zip 的远端地址）时改走「下载 zip 压缩包」——
+    // zip 是 UC 认识的类型，与其原生下载器兼容。
+    const hasZipChannel = Boolean(options.zipHref);
+    const directLabel = escapeHtml(
+      hasZipChannel
+        ? tDownload('browserDownload.downloadAsZip', '下载 zip 压缩包')
+        : tDownload('browserDownload.directDownload', '直接下载'),
+    );
+    const failText = escapeHtml(
+      hasZipChannel
+        ? tDownload('browserDownload.shareFailedZip', '无法打开分享面板，请点“下载 zip 压缩包”')
+        : tDownload('browserDownload.shareFailed', '无法打开分享面板，请点“直接下载”重试'),
+    );
     const exitLabel = escapeHtml(tDownload('browserDownload.exit', '退出'));
     container.innerHTML = `<div style="box-sizing:border-box;width:min(320px,calc(100vw - 48px));padding:24px 20px;text-align:center;background:#fff;border:1px solid rgba(0,0,0,.06);border-radius:20px;box-shadow:0 12px 32px rgba(17,24,39,.24);"><div data-exit-host="1" style="display:flex;justify-content:flex-end;margin:-8px -8px 0;"><button type="button" data-exit="1" style="height:32px;padding:0 12px;border:0;border-radius:16px;background:transparent;color:#6b7280;font-size:13px;font-weight:600;">${exitLabel}</button></div><div style="width:56px;height:56px;margin:0 auto 12px;display:grid;place-items:center;border-radius:16px;background:#111827;color:#fff;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:26px;height:26px;"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></div><div style="font-size:15px;font-weight:700;word-break:break-all;">${name}</div>${size ? `<div style="margin-top:2px;font-size:13px;color:#6b7280;">${size}</div>` : ''}<p style="margin:14px 0 18px;font-size:13px;line-height:1.6;color:#6b7280;">${hint}</p><button type="button" data-share="1" style="display:flex;width:100%;height:48px;align-items:center;justify-content:center;border:0;border-radius:14px;background:#111827;color:#fff;font-size:15px;font-weight:700;">${saveLabel}</button><button type="button" data-direct="1" style="display:flex;width:100%;height:48px;margin-top:10px;align-items:center;justify-content:center;border:1.5px solid rgba(17,24,39,.18);border-radius:14px;background:transparent;color:#374151;font-size:15px;font-weight:700;">${directLabel}</button><p data-fail="1" hidden style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#b91c1c;">${failText}</p></div>`;
     const failHint = container.querySelector<HTMLElement>('[data-fail]');
@@ -489,6 +504,17 @@ function presentVendorDownloadOverlay(initialMessage: string): VendorDownloadOve
         });
     });
     container.querySelector('[data-direct]')?.addEventListener('click', () => {
+      if (options.zipHref) {
+        // 远端 zip：不带 download 属性，交给浏览器原生下载器（UC 只认远端 URL 通道）
+        const anchor = document.createElement('a');
+        anchor.href = options.zipHref;
+        anchor.rel = 'noopener';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        return;
+      }
       const anchor = document.createElement('a');
       anchor.href = blobUrl;
       anchor.download = fileName;
@@ -663,7 +689,11 @@ export async function downloadBrowserFile(href: string, options: DownloadRequest
   // iOS UC 系：window.open 会劫持空白页，进度与操作卡全部在页内浮层渲染
   const overlay =
     isIosUcLikeBrowser() && isVendorUnfamiliarFile(gateName)
-      ? presentVendorDownloadOverlay(tDownload('browserDownload.preparingDownload', '正在准备下载...'))
+      ? presentVendorDownloadOverlay(tDownload('browserDownload.preparingDownload', '正在准备下载...'), {
+          // blob 交付被 UC 静默吞掉，操作卡备好远端 zip 通道（服务端 wrap=zip，
+          // 下载令牌 TTL 内可复用）作为「直接下载」的替代
+          zipHref: href.startsWith('blob:') ? undefined : `${href}${href.includes('?') ? '&' : '?'}wrap=zip`,
+        })
       : null;
   const preparedWindow = options.preparedWindow ?? openPreparedDownloadWindow(gateName);
   updatePreparedWindow(preparedWindow, tDownload('browserDownload.preparingDownload', '正在准备下载...'));

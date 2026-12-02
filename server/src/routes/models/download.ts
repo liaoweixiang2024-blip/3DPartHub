@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { PrismaClient } from '@prisma/client';
 import { Router, Request, Response } from 'express';
+import archiver from 'archiver';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
 import {
   claimModelDownloadRecordMark,
@@ -260,6 +261,37 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
     }
 
     try {
+      // iOS UC 系浏览器对 blob 交付静默吞掉（点了没反应）、对 .step 等陌生扩展名远端
+      // URL 弹「打开失败」拒收——唯一可靠通道是「远端 URL + 它认识的类型」。wrap=zip
+      // 把模型文件打包成 zip 下发（UC 认识 zip，与其原生下载器兼容；iOS「文件」App
+      // 点击 zip 即可解压得到原始模型文件）。
+      if (optionalString(req.query.wrap, { maxLength: 8 }) === 'zip') {
+        if (isHeadRequest) {
+          res.status(200).setHeader('Content-Type', 'application/zip');
+          res.end();
+          return;
+        }
+        const zipBaseName = target.fileName.replace(/\.[^.]+$/, '') || target.fileName;
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="model.zip"; filename*=UTF-8''${encodeURIComponent(`${zipBaseName}.zip`)}`,
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        const archive = archiver('zip', { zlib: { level: 5 } });
+        archive.on('error', (err) => {
+          logger.error({ err, modelId: id }, '[models] Failed to wrap model download as zip');
+          if (!res.headersSent) {
+            res.status(500).json({ detail: '打包下载失败' });
+          } else {
+            res.destroy(err);
+          }
+        });
+        archive.pipe(res);
+        archive.file(target.filePath, { name: target.fileName });
+        await archive.finalize();
+        return;
+      }
       sendAcceleratedFile(req, res, {
         filePath: target.filePath,
         fileName: target.fileName,

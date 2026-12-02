@@ -138,6 +138,8 @@ export const deDETranslation: TranslationMap = {
     progressWithTotal: 'Wird heruntergeladen… {{loaded}} / {{total}}',
     stepFileHint:
       'Datei im Download-Ordner des Browsers gespeichert. Falls der Browser meldet, die Datei nicht öffnen zu können, ignorieren Sie das — STEP ist ein CAD-Format und benötigt CAD-Software',
+    shareFailedZip: 'Das Teilen-Fenster konnte nicht geöffnet werden. Bitte „Als ZIP herunterladen“ versuchen',
+    downloadAsZip: 'Als ZIP herunterladen',
   },
   pdfViewer: {
     backHome: 'Zur Startseite',

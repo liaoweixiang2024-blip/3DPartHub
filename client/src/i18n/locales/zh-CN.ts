@@ -2040,6 +2040,8 @@ export const zhCN: { translation: TranslationMap } = {
       saveOrShare: '保存到文件 / 分享',
       shareFile: '分享',
       shareFailed: '无法打开分享面板，请点“直接下载”重试',
+      shareFailedZip: '无法打开分享面板，请点“下载 zip 压缩包”',
+      downloadAsZip: '下载 zip 压缩包',
       stepFileHint:
         '文件已交给浏览器保存。若浏览器提示「打开失败/不支持打开该文件」可忽略——STEP 为 CAD 格式，请用三维设计软件打开',
     },

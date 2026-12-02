@@ -2055,6 +2055,8 @@ export const enUS: { translation: TranslationMap } = {
       saveOrShare: 'Save to Files / Share',
       shareFile: 'Share',
       shareFailed: 'Could not open the share panel, tap “Direct download” instead',
+      shareFailedZip: 'Could not open the share panel, tap “Download as ZIP” instead',
+      downloadAsZip: 'Download as ZIP',
       stepFileHint:
         'File saved to the browser download folder. If the browser says it cannot open this file, ignore it — STEP is a CAD format, open it with CAD software',
     },
