@@ -369,6 +369,9 @@ function presentShareTargetWindow(
   postToBridge(win, {
     type: 'bh:share',
     blobUrl,
+    // Blob 随消息结构化克隆直达，桥接页不必跨窗口 fetch blobUrl（CSP connect-src
+    // 与 WebKit 跨文档 blob fetch 都是不可靠环节；旧版客户端只传 URL，桥接页有 fetch 兜底）
+    blob,
     fileName,
     sizeText: formatFileSize(blob.size),
     labels: {

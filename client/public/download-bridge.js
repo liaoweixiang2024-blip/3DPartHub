@@ -77,10 +77,13 @@
     var failHint = document.getElementById('bhFailHint');
     document.getElementById('bhExit').addEventListener('click', tryClose);
 
-    var blobPromise = fetch(data.blobUrl).then(function (resp) {
-      if (!resp.ok) throw new Error('blob fetch HTTP ' + resp.status);
-      return resp.blob();
-    });
+    // Blob 可结构化克隆，opener 直接随消息传实例（旧版客户端只传 blobUrl，走 fetch 兜底）
+    var blobPromise = data.blob
+      ? Promise.resolve(data.blob)
+      : fetch(data.blobUrl).then(function (resp) {
+          if (!resp.ok) throw new Error('blob fetch HTTP ' + resp.status);
+          return resp.blob();
+        });
 
     function isAbortLike(error) {
       return Boolean(error) && (error && error.name) === 'AbortError';
