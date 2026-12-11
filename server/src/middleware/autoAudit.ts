@@ -130,6 +130,10 @@ export function autoAudit(req: Request, _res: Response, next: NextFunction) {
         // 用户自助操作：操作者即当事人，resourceId 绑到用户 id（resource 保持 auth，
         // 不扰乱审计日志页的资源筛选；弹窗查询侧同时匹配两种 resource）
         const selfId = SELF_SERVICE_PATHS.has(pathOnly) ? (authReq.user?.userId ?? null) : null;
+        // body 兜底只信 /api/admin/ 路由：普通用户在自己请求体里塞任意字符串就能把
+        // 审计行绑到无关资源 id 上，污染审计归因（admin 是审计内容的信任边界；
+        // 非 admin 路由的 body.modelId 仍会进 details.body 供检索）
+        const isAdminRoute = pathOnly.startsWith('/api/admin/');
         const resourceId =
           explicitId ||
           params.id ||
@@ -142,8 +146,8 @@ export function autoAudit(req: Request, _res: Response, next: NextFunction) {
           params.userId ||
           params.slug ||
           selfId ||
-          (typeof body?.id === 'string' || typeof body?.id === 'number' ? String(body.id) : null) ||
-          (typeof body?.modelId === 'string' ? body.modelId : null) ||
+          (isAdminRoute && (typeof body?.id === 'string' || typeof body?.id === 'number') ? String(body.id) : null) ||
+          (isAdminRoute && typeof body?.modelId === 'string' ? body.modelId : null) ||
           null;
 
         const details: Record<string, Prisma.InputJsonValue> = {

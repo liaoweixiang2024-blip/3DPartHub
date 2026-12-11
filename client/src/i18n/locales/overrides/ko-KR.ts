@@ -42,7 +42,8 @@ export const koKRTranslation: TranslationMap = {
     selection: '제품 선정',
     specs: '규격 조회',
     support: '기술 지원',
-    tempViewer: '임시 뷰어',
+    tempViewer: '뷰어',
+    tempViewerFull: '온라인 뷰어',
     short: {
       categoryNav: '선택 지도',
       downloads: '다운로드',
@@ -1641,7 +1642,7 @@ export const koKRWorkflowTranslation: TranslationMap = {
     fallbackName: '임시 뷰어',
     fileInfo: '파일 정보',
     footerDescription: 'STEP/STP 최대 50MB. 만료 후 자동 정리되며 모델 라이브러리에 추가되지 않습니다.',
-    footerTitle: '임시 모델 미리보기',
+    footerTitle: '온라인 모델 미리보기',
     historyEmpty: '최근 유효한 업로드 {{limit}}개가 여기에 표시됩니다.',
     historyFull: '임시 업로드는 최대 {{limit}}개 모델까지 가능합니다. 기록을 정리한 뒤 다시 업로드하세요.',
     pageDescription: '즉시 미리보기를 위해 업로드합니다. 파일은 이 보기 세션에만 사용됩니다',

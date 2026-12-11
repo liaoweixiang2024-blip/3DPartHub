@@ -378,6 +378,7 @@ export function CatalogZoomModal({
                 src={src}
                 className="h-full min-h-[60dvh] w-full rounded"
                 title={t('selectionResult.catalogPdf')}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
               />
             )}
           </div>

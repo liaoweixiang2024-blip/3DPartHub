@@ -257,7 +257,7 @@ function UserMenu({
       icon: 'person',
       path: '/profile',
     },
-    ...(featureFlags.tempViewer ? [{ label: t('nav.tempViewer'), icon: 'view_in_ar', path: '/temp-viewer' }] : []),
+    ...(featureFlags.tempViewer ? [{ label: t('nav.tempViewerFull'), icon: 'view_in_ar', path: '/temp-viewer' }] : []),
     {
       label: t('auth.changePassword'),
       icon: 'lock',

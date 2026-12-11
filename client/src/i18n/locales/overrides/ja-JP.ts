@@ -80,7 +80,8 @@ export const jaJPTranslation: TranslationMap = {
     selection: '製品選定',
     specs: '仕様検索',
     support: '技術サポート',
-    tempViewer: '一時ビューア',
+    tempViewer: 'ビューア',
+    tempViewerFull: 'オンラインビューア',
     short: {
       categoryNav: '選定ナビ',
       downloads: 'DL',
@@ -1902,7 +1903,7 @@ export const jaJPWorkflowTranslation: TranslationMap = {
     fallbackName: '一時ビューア',
     fileInfo: 'ファイル情報',
     footerDescription: 'STEP/STPは最大50MB。期限後に自動削除され、モデルライブラリには追加されません。',
-    footerTitle: '一時モデルプレビュー',
+    footerTitle: 'オンラインモデルプレビュー',
     historyEmpty: '有効な最新 {{limit}} 件のアップロードがここに表示されます。',
     historyFull: '一時アップロードは最大 {{limit}} 件です。記録を削除してから再アップロードしてください。',
     pageDescription: '即時プレビュー用にアップロードします。ファイルはこの閲覧セッションのみに使用されます',

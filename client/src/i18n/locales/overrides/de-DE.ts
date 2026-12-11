@@ -42,7 +42,8 @@ export const deDETranslation: TranslationMap = {
     selection: 'Produktauswahl',
     specs: 'Spezifikationen',
     support: 'Technischer Support',
-    tempViewer: 'Temporärer Viewer',
+    tempViewer: 'Viewer',
+    tempViewerFull: 'Online-Viewer',
     short: {
       categoryNav: 'Auswahlkarte',
       downloads: 'Downloads',
@@ -1675,7 +1676,7 @@ export const deDEWorkflowTranslation: TranslationMap = {
     fileInfo: 'Dateiinformationen',
     footerDescription:
       'STEP/STP bis 50 MB. Wird nach Ablauf automatisch bereinigt und nicht zur Bibliothek hinzugefügt.',
-    footerTitle: 'Temporäre Modellvorschau',
+    footerTitle: 'Online-Modellvorschau',
     historyEmpty: 'Die neuesten {{limit}} gültigen Uploads erscheinen hier.',
     historyFull:
       'Sie können temporär bis zu {{limit}} Modelle hochladen. Löschen Sie Upload-Einträge vor einem neuen Upload.',

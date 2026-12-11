@@ -22,6 +22,11 @@ FROM nginx:1.29-alpine
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx-main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# CSP 内联脚本 hash 清单（vite 构建期从 index.html 计算）替换进 conf；hash 缺失即构建失败
+# （fail-closed：带占位符的 conf 上线等于 script-src 全拦内联，白屏比放宽更该被挡下）
+COPY --from=build /app/dist/csp-inline-hashes.txt /tmp/csp-inline-hashes.txt
+RUN sed -i "s@__CSP_INLINE_HASHES__@$(cat /tmp/csp-inline-hashes.txt)@" /etc/nginx/conf.d/default.conf && \
+    grep -q 'sha256-' /etc/nginx/conf.d/default.conf
 
 RUN chown -R nginx:nginx /usr/share/nginx/html && \
     chown -R nginx:nginx /var/cache/nginx && \

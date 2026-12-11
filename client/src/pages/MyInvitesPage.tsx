@@ -28,6 +28,7 @@ function InviteRow({ item, origin, onRevoke }: { item: InviteItem; origin: strin
   const { t } = useTranslation();
   const { toast } = useToast();
   const inviteUrl = buildInviteUrl(item.code, origin);
+  const active = item.status === 'active';
   const used = item.status === 'used' || !!item.usedBy;
 
   async function copy(value: string, label: string) {
@@ -72,20 +73,22 @@ function InviteRow({ item, origin, onRevoke }: { item: InviteItem; origin: strin
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <button
+          disabled={!active}
           onClick={() => copy(item.code, t('invites.codeLabel'))}
-          className="flex items-center gap-1 rounded-md border border-outline-variant/20 px-2.5 py-1.5 text-xs text-on-surface-variant hover:bg-surface-container-high"
+          className="flex items-center gap-1 rounded-md border border-outline-variant/20 px-2.5 py-1.5 text-xs text-on-surface-variant hover:bg-surface-container-high disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >
           <Icon name="content_copy" size={14} />
           {t('invites.copyCode')}
         </button>
         <button
+          disabled={!active}
           onClick={() => copy(inviteUrl, t('invites.linkLabel'))}
-          className="flex items-center gap-1 rounded-md bg-primary-container px-2.5 py-1.5 text-xs font-medium text-on-primary-container hover:opacity-90"
+          className="flex items-center gap-1 rounded-md bg-primary-container px-2.5 py-1.5 text-xs font-medium text-on-primary-container hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:opacity-40"
         >
           <Icon name="link" size={14} />
           {t('invites.copyLink')}
         </button>
-        {!used ? (
+        {active ? (
           <button
             onClick={onRevoke}
             className="flex items-center gap-1 rounded-md border border-error/20 px-2.5 py-1.5 text-xs text-error hover:bg-error/10"

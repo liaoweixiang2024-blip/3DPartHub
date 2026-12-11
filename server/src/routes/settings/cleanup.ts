@@ -1,18 +1,19 @@
 import { readdirSync, statSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Router, Response } from 'express';
 import {
   getActiveBackupJob,
   getActiveImportSaveJob,
   getActiveRestoreJob,
   getActiveVerifyJob,
+  getProtectedSafetySnapshotPaths,
 } from '../../lib/backup.js';
 import { config } from '../../lib/config.js';
 import { getErrorMessage } from '../../lib/http.js';
 import { createLogger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
-import { adminOnly, asSingleString } from './common.js';
+import { adminOnly, requireDangerousConfirm } from './common.js';
 
 const log = createLogger({ component: 'cleanup' });
 
@@ -20,19 +21,6 @@ const log = createLogger({ component: 'cleanup' });
 const CLEANUP_EXECUTE_CONFIRM_VALUE = 'EXECUTE_CLEANUP';
 /** 孤儿判定年龄下限（天）：转换管线是「先落盘后写库」，窗口内的新文件不当孤立删除 */
 const ORPHAN_MIN_AGE_DAYS = 0.25;
-
-function readDangerousConfirm(req: AuthRequest): string {
-  const body = req.body as Record<string, unknown> | undefined;
-  const fromBody = asSingleString(body?.confirm);
-  if (fromBody) return fromBody;
-  return req.get('x-danger-confirm') || '';
-}
-
-function requireDangerousConfirm(req: AuthRequest, res: Response, expected: string, label: string): boolean {
-  if (readDangerousConfirm(req) === expected) return true;
-  res.status(400).json({ detail: `${label}需要二次确认，请刷新页面后重试` });
-  return false;
-}
 
 export function createSettingsCleanupRouter() {
   const router = Router();
@@ -121,11 +109,14 @@ export function createSettingsCleanupRouter() {
       }> = [];
 
       function addCategory(key: string, label: string, files: string[]) {
-        const items = files.map((f) => ({
-          path: f,
-          size: statSync(f).size,
-          age: fileAgeDays(f),
-        }));
+        const items: Array<{ path: string; size: number; age: number }> = [];
+        for (const f of files) {
+          try {
+            items.push({ path: f, size: statSync(f).size, age: fileAgeDays(f) });
+          } catch {
+            // 扫描与实际清理/其他任务并发时文件可能刚被删——跳过即可，不让整个扫描 500
+          }
+        }
         const totalSize = items.reduce((s, i) => s + i.size, 0);
         if (items.length > 0) {
           categories.push({ key, label, items, totalSize });
@@ -180,8 +171,9 @@ export function createSettingsCleanupRouter() {
       addCategory('orphan_originals', '孤立原始文件 (static/originals)', orphanOriginals);
 
       // 3.5 Orphan drawings (static/drawings — legacy flat {id}.pdf + new {modelId}/{drawingId}.pdf)
+      // 必须递归：新布局图纸在子目录里，非递归会整类漏扫（功能静默失效）
       const drawingsDir = join(staticDir, 'drawings');
-      const allDrawings = collectFiles(drawingsDir, false);
+      const allDrawings = collectFiles(drawingsDir, true);
       const orphanDrawings = allDrawings.filter((f) => {
         if (fileAgeDays(f) <= ORPHAN_MIN_AGE_DAYS) return false;
         const rel = '/static/' + f.slice(staticDir.length + 1).replace(/\\/g, '/');
@@ -204,10 +196,12 @@ export function createSettingsCleanupRouter() {
       const staleBatch = allBatch.filter((f) => fileAgeDays(f) > 1);
       addCategory('stale_batch', '过期的批量导入临时文件 (> 1天)', staleBatch);
 
-      // 6. Old safety snapshots (> 7 days)
+      // 6. Old safety snapshots (> 7 days) — 恢复 marker/维护标志/marker 引用快照是
+      // 中断恢复凭据，与 lib 侧共用排除逻辑，既不列为垃圾更不删除
       const snapshotsDir = join(staticDir, '_safety_snapshots');
+      const protectedSnapshotPaths = getProtectedSafetySnapshotPaths();
       const allSnapshots = collectFiles(snapshotsDir, true);
-      const oldSnapshots = allSnapshots.filter((f) => fileAgeDays(f) > 7);
+      const oldSnapshots = allSnapshots.filter((f) => !protectedSnapshotPaths.has(resolve(f)) && fileAgeDays(f) > 7);
       addCategory('old_snapshots', '旧安全快照 (> 7天)', oldSnapshots);
 
       const totalFiles = categories.reduce((s, c) => s + c.items.length, 0);
@@ -390,8 +384,11 @@ export function createSettingsCleanupRouter() {
       }
 
       if (targets.includes('old_snapshots')) {
+        // 与扫描/lib 侧共用排除逻辑：marker、自动维护标志、marker 引用的快照是
+        // 中断恢复的唯一凭据，误删会让 recover-interrupted 永久 409（只能重建）
+        const protectedPaths = getProtectedSafetySnapshotPaths();
         const all = collectFiles(join(staticDir, '_safety_snapshots'), true);
-        safeDelete(all.filter((f) => fileAgeDays(f) > 7));
+        safeDelete(all.filter((f) => !protectedPaths.has(resolve(f)) && fileAgeDays(f) > 7));
       }
 
       log.info({ deletedCount, freedBytes, freedSizeText: formatBytes(freedBytes), failedCount }, 'Cleanup completed');

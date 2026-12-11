@@ -432,11 +432,24 @@ export function createSupportTicketRouter() {
         res.status(400).json({ detail: '该工单已终结，状态不可再变更' });
         return;
       }
-      const ticket = await prisma.supportTicket.update({
-        where: { id: req.params.id as string },
+      // 条件更新收口并发窗口：where 带「仍处于读到的旧状态」前置——两个管理员并发时
+      // 后到者命中 0 行（工单已进终态），拒绝而不是把终态工单改活并重复发通知
+      const updated = await prisma.supportTicket.updateMany({
+        where: { id: req.params.id as string, status: existing.status },
         data: { status },
+      });
+      if (updated.count === 0) {
+        res.status(400).json({ detail: '该工单状态刚被其他操作变更，请刷新后重试' });
+        return;
+      }
+      const ticket = await prisma.supportTicket.findUnique({
+        where: { id: req.params.id as string },
         include: { user: { select: { username: true } } },
       });
+      if (!ticket) {
+        res.status(404).json({ detail: '工单不存在' });
+        return;
+      }
       // Notify user about status change
       await createNotification({
         userId: ticket.userId,

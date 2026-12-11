@@ -208,6 +208,13 @@ export function AdminToolbar({ children, className }: AdminToolbarProps) {
   );
 }
 
+/**
+ * ⚠️ 本组件渲染为普通 block <section>，scroll 模式只给 min-h-0 flex-1 overflow-hidden、
+ * **不加 display:flex**。若内层滚动容器靠 flex-1 撑高（overflow-y-auto + flex-1），
+ * 调用方必须显式传 className="flex h-full min-h-0 flex-col"，否则 flex-1 在 block
+ * 父级里失效 → 滚动永不触发 → 内容被 overflow-hidden 裁死（AuditLogPage 移动端翻车实例）。
+ * 内层用 h-full + overflow-auto 的写法（DownloadAdminPage 模式）则无需传 flex。
+ */
 export function AdminContentPanel({ children, className, scroll = false }: AdminContentPanelProps) {
   return (
     <section

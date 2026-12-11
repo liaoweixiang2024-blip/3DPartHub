@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,10 @@ function devHeadFragmentPlugin(): Plugin {
  * Source comments stay in index.html for developers; only the artifact is cleaned.
  */
 function stripIndexHtmlCommentsPlugin(): Plugin {
+  // 最终 index.html 里内联 <script> 的 sha256 清单（closeBundle 写 dist/csp-inline-hashes.txt）。
+  // nginx.conf 的 script-src 用 __CSP_INLINE_HASHES__ 占位，Dockerfile 构建镜像时替换——
+  // 这是去掉 'unsafe-inline' 后放行内联引导脚本的唯一机制（hash 存在时 unsafe-inline 被规范忽略，不能共存）
+  const inlineScriptHashes: string[] = [];
   return {
     name: 'strip-index-html-comments',
     apply: 'build',
@@ -121,11 +126,19 @@ function stripIndexHtmlCommentsPlugin(): Plugin {
               .catch(() => body),
           ),
         );
+        // hash 必须对「最终 HTML 里的脚本字节」计算：浏览器按 DOM 里 <script> 的文本内容校验
+        inlineScriptHashes.length = 0;
+        for (const body of cleaned) {
+          inlineScriptHashes.push(`'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`);
+        }
         return withPlaceholders.replace(
           /__INLINE_SCRIPT_(\d+)__/g,
           (_m, index: string) => cleaned[Number(index)] ?? '',
         );
       },
+    },
+    closeBundle() {
+      writeFileSync(join(__dirname, 'dist/csp-inline-hashes.txt'), `${inlineScriptHashes.join(' ')}\n`);
     },
   };
 }

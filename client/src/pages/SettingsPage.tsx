@@ -4935,6 +4935,7 @@ function StorageSyncPanel({ settings }: { settings: SystemSettings }) {
         scopes: selectedScopeKeys,
         overwrite,
         deleteExtraneous: canDeleteExtra ? deleteExtraneous : false,
+        confirm: canDeleteExtra && deleteExtraneous ? 'EXECUTE_STORAGE_SYNC_DELETE' : undefined,
       });
       setPayload((current) =>
         current
@@ -5078,7 +5079,6 @@ function StorageSyncPanel({ settings }: { settings: SystemSettings }) {
                   processed: (activeJob || latestJob)?.processedBytesText || '0 B',
                   total: (activeJob || latestJob)?.totalBytesText || '',
                 })}
-                {(activeJob || latestJob)?.totalBytesText || '0 B'}
               </span>
               <span>{t('adminSettings.syncFailedCount', { count: (activeJob || latestJob)?.failedFiles || 0 })}</span>
             </div>

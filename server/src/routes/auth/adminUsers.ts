@@ -357,59 +357,63 @@ export function createAdminUsersRouter() {
 
     let roleOrDisableChanged = false;
     try {
-      const updated = await prisma.$transaction(async (tx) => {
-        const current = await tx.user.findUnique({
-          where: { id: userId },
-          select: { id: true, role: true, disabled: true, email: true },
-        });
-        if (!current) throw fail('P2025', 'NOT_FOUND');
+      const updated = await prisma.$transaction(
+        async (tx) => {
+          const current = await tx.user.findUnique({
+            where: { id: userId },
+            select: { id: true, role: true, disabled: true, email: true },
+          });
+          if (!current) throw fail('P2025', 'NOT_FOUND');
 
-        // 邮箱未变化时从 data 剔除，避免空更新或误触发登录态作废
-        if (data.email && data.email === current.email) {
-          delete data.email;
-        } else if (data.email) {
-          emailChanged = true;
-        }
-
-        if (wantRole && wantRole !== current.role) {
-          if (userId === actorId) throw fail('SELF', 'SELF');
-          if (await wouldLoseLastActiveAdmin(tx, userId, wantRole === 'ADMIN')) throw fail('LAST_ADMIN', 'LAST_ADMIN');
-          data.role = wantRole;
-          roleOrDisableChanged = true;
-        }
-        if (wantDisabled !== undefined && wantDisabled !== current.disabled) {
-          if (userId === actorId) throw fail('SELF', 'SELF');
-          if (wantDisabled && (await wouldLoseLastActiveAdmin(tx, userId, false))) {
-            throw fail('LAST_ADMIN', 'LAST_ADMIN');
+          // 邮箱未变化时从 data 剔除，避免空更新或误触发登录态作废
+          if (data.email && data.email === current.email) {
+            delete data.email;
+          } else if (data.email) {
+            emailChanged = true;
           }
-          data.disabled = wantDisabled;
-          roleOrDisableChanged = true;
-        }
 
-        if (Object.keys(data).length === 0) {
-          throw fail('NO_CHANGE', 'NO_CHANGE');
-        }
+          if (wantRole && wantRole !== current.role) {
+            if (userId === actorId) throw fail('SELF', 'SELF');
+            if (await wouldLoseLastActiveAdmin(tx, userId, wantRole === 'ADMIN'))
+              throw fail('LAST_ADMIN', 'LAST_ADMIN');
+            data.role = wantRole;
+            roleOrDisableChanged = true;
+          }
+          if (wantDisabled !== undefined && wantDisabled !== current.disabled) {
+            if (userId === actorId) throw fail('SELF', 'SELF');
+            if (wantDisabled && (await wouldLoseLastActiveAdmin(tx, userId, false))) {
+              throw fail('LAST_ADMIN', 'LAST_ADMIN');
+            }
+            data.disabled = wantDisabled;
+            roleOrDisableChanged = true;
+          }
 
-        return tx.user.update({
-          where: { id: userId },
-          data,
-          select: {
-            id: true,
-            username: true,
-            email: true,
-            role: true,
-            company: true,
-            phone: true,
-            department: true,
-            bio: true,
-            disabled: true,
-            mustChangePassword: true,
-            canInvite: true,
-            lastLoginAt: true,
-            createdAt: true,
-          },
-        });
-      });
+          if (Object.keys(data).length === 0) {
+            throw fail('NO_CHANGE', 'NO_CHANGE');
+          }
+
+          return tx.user.update({
+            where: { id: userId },
+            data,
+            select: {
+              id: true,
+              username: true,
+              email: true,
+              role: true,
+              company: true,
+              phone: true,
+              department: true,
+              bio: true,
+              disabled: true,
+              mustChangePassword: true,
+              canInvite: true,
+              lastLoginAt: true,
+              createdAt: true,
+            },
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      );
 
       if (roleOrDisableChanged || emailChanged) {
         // 邮箱是登录凭证：换绑后作废旧令牌强制重新登录（与自助换绑邮箱一致），并清用户缓存
@@ -438,6 +442,17 @@ export function createAdminUsersRouter() {
         res.status(400).json({ detail: '没有需要更新的字段' });
         return;
       }
+      if (code === 'P2034') {
+        // Serializable 冲突：两个管理员并发互降时保护计数会失效，SSI 会让其中一方
+        // 序列化失败——提示重试即可，绝不放行成 0 名在用管理员
+        res.status(409).json({ detail: '操作与并发管理操作冲突，请重试' });
+        return;
+      }
+      if (code === 'P2002') {
+        // 并发改到同一邮箱：事务外的预检拦不住，数据库唯一约束兜底
+        res.status(409).json({ detail: '该邮箱已被其他账号使用' });
+        return;
+      }
       res.status(500).json({ detail: '更新用户失败' });
     }
   });
@@ -463,19 +478,22 @@ export function createAdminUsersRouter() {
         return;
       }
       try {
-        const user = await prisma.$transaction(async (tx) => {
-          const current = await tx.user.findUnique({ where: { id: userId }, select: { role: true, disabled: true } });
-          if (!current) throw fail('P2025', 'NOT_FOUND');
-          if (current.role === 'ADMIN' && role !== 'ADMIN') {
-            const adminCount = await tx.user.count({ where: { role: 'ADMIN', disabled: false } });
-            if (adminCount <= 1) throw fail('LAST_ADMIN', 'LAST_ADMIN');
-          }
-          return tx.user.update({
-            where: { id: userId },
-            data: { role },
-            select: { id: true, username: true, email: true, role: true },
-          });
-        });
+        const user = await prisma.$transaction(
+          async (tx) => {
+            const current = await tx.user.findUnique({ where: { id: userId }, select: { role: true, disabled: true } });
+            if (!current) throw fail('P2025', 'NOT_FOUND');
+            if (current.role === 'ADMIN' && role !== 'ADMIN') {
+              const adminCount = await tx.user.count({ where: { role: 'ADMIN', disabled: false } });
+              if (adminCount <= 1) throw fail('LAST_ADMIN', 'LAST_ADMIN');
+            }
+            return tx.user.update({
+              where: { id: userId },
+              data: { role },
+              select: { id: true, username: true, email: true, role: true },
+            });
+          },
+          { isolationLevel: 'Serializable' },
+        );
         await Promise.all([
           revokeAllTokensBefore(userId, nowSeconds()).catch(() => {}),
           cacheDel(`auth:user:${userId}`).catch(() => {}),
@@ -490,6 +508,10 @@ export function createAdminUsersRouter() {
         }
         if (code === 'LAST_ADMIN') {
           res.status(400).json({ detail: '不能移除最后一个管理员' });
+          return;
+        }
+        if (code === 'P2034') {
+          res.status(409).json({ detail: '操作与并发管理操作冲突，请重试' });
           return;
         }
         res.status(500).json({ detail: '修改角色失败' });
@@ -580,7 +602,13 @@ export function createAdminUsersRouter() {
       // 显式挂给审计中间件，让被创建用户的编辑弹窗能看到「创建用户」记录
       res.locals.auditResourceId = created.id;
       res.status(201).json(created);
-    } catch {
+    } catch (err: unknown) {
+      // 并发创建同名/同邮箱：findFirst 预检与 create 之间存在竞态，数据库唯一约束
+      // 兜底抛 P2002——给管理员友好响应而不是 500
+      if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'P2002') {
+        res.status(409).json({ detail: '用户名或邮箱已存在' });
+        return;
+      }
       res.status(500).json({ detail: '创建用户失败' });
     }
   });
@@ -706,41 +734,44 @@ export function createAdminUsersRouter() {
 
       try {
         const now = nowSeconds();
-        const result = await prisma.$transaction(async (tx) => {
-          const targets = await tx.user.findMany({
-            where: { id: { in: ids } },
-            select: { id: true, role: true, disabled: true },
-          });
-          const updated: string[] = [];
-          const skipped: Array<{ id: string; reason: string }> = [];
-          for (const t of targets) {
-            if (t.id === actorId) {
-              skipped.push({ id: t.id, reason: '不能操作自己' });
-              continue;
-            }
-            if (action === 'role' && role && role !== t.role) {
-              if (await wouldLoseLastActiveAdmin(tx, t.id, role === 'ADMIN')) {
-                skipped.push({ id: t.id, reason: '最后一个管理员' });
+        const result = await prisma.$transaction(
+          async (tx) => {
+            const targets = await tx.user.findMany({
+              where: { id: { in: ids } },
+              select: { id: true, role: true, disabled: true },
+            });
+            const updated: string[] = [];
+            const skipped: Array<{ id: string; reason: string }> = [];
+            for (const t of targets) {
+              if (t.id === actorId) {
+                skipped.push({ id: t.id, reason: '不能操作自己' });
                 continue;
               }
-              await tx.user.update({ where: { id: t.id }, data: { role } });
-              updated.push(t.id);
-            } else if (action === 'disable' && !t.disabled) {
-              if (await wouldLoseLastActiveAdmin(tx, t.id, false)) {
-                skipped.push({ id: t.id, reason: '最后一个管理员' });
-                continue;
+              if (action === 'role' && role && role !== t.role) {
+                if (await wouldLoseLastActiveAdmin(tx, t.id, role === 'ADMIN')) {
+                  skipped.push({ id: t.id, reason: '最后一个管理员' });
+                  continue;
+                }
+                await tx.user.update({ where: { id: t.id }, data: { role } });
+                updated.push(t.id);
+              } else if (action === 'disable' && !t.disabled) {
+                if (await wouldLoseLastActiveAdmin(tx, t.id, false)) {
+                  skipped.push({ id: t.id, reason: '最后一个管理员' });
+                  continue;
+                }
+                await tx.user.update({ where: { id: t.id }, data: { disabled: true } });
+                updated.push(t.id);
+              } else if (action === 'enable' && t.disabled) {
+                await tx.user.update({ where: { id: t.id }, data: { disabled: false } });
+                updated.push(t.id);
+              } else {
+                skipped.push({ id: t.id, reason: '无需变更' });
               }
-              await tx.user.update({ where: { id: t.id }, data: { disabled: true } });
-              updated.push(t.id);
-            } else if (action === 'enable' && t.disabled) {
-              await tx.user.update({ where: { id: t.id }, data: { disabled: false } });
-              updated.push(t.id);
-            } else {
-              skipped.push({ id: t.id, reason: '无需变更' });
             }
-          }
-          return { updated, skipped };
-        });
+            return { updated, skipped };
+          },
+          { isolationLevel: 'Serializable' },
+        );
         await Promise.all([
           ...result.updated.flatMap((id) => [
             revokeAllTokensBefore(id, now).catch(() => {}),
@@ -749,7 +780,12 @@ export function createAdminUsersRouter() {
           ...(result.updated.length > 0 ? [invalidateUserStatsCache()] : []),
         ]);
         res.json(result);
-      } catch {
+      } catch (err: unknown) {
+        const code = err instanceof Error && 'code' in err ? (err as NodeJS.ErrnoException).code : undefined;
+        if (code === 'P2034') {
+          res.status(409).json({ detail: '操作与并发管理操作冲突，请重试' });
+          return;
+        }
         res.status(500).json({ detail: '批量操作失败' });
       }
     },
@@ -772,30 +808,33 @@ export function createAdminUsersRouter() {
         return;
       }
       try {
-        await prisma.$transaction(async (tx) => {
-          if (await wouldLoseLastActiveAdmin(tx, userId, false)) throw fail('LAST_ADMIN', 'LAST_ADMIN');
-          const exists = await tx.user.findUnique({ where: { id: userId }, select: { id: true } });
-          if (!exists) throw fail('P2025', 'NOT_FOUND');
-          // 防级联误删：该用户名下有模型/版本时禁止直接删除——否则 user.delete 会因 schema
-          // onDelete:Cascade 连带硬删其全部模型/版本/收藏/下载/评论/分享（跨 6 表，不可逆，无回收站）。
-          // 要求先在「模型管理」转移归属或先删除这些模型。
-          const [modelCount, versionCount] = await Promise.all([
-            tx.model.count({ where: { createdById: userId } }),
-            tx.modelVersion.count({ where: { createdById: userId } }),
-          ]);
-          if (modelCount > 0 || versionCount > 0) throw fail('HAS_CONTENT', 'HAS_CONTENT');
-          // 业务记录（工单/询价/选型分享）的 user 关联为 FK Restrict，直接删会被数据库拒绝（P2003）。
-          // 这些记录属业务历史、应保留——要求改用「禁用账号」，而非随删用户消失。
-          const [ticketCount, inquiryCount, selectionShareCount] = await Promise.all([
-            tx.supportTicket.count({ where: { userId } }),
-            tx.inquiry.count({ where: { userId } }),
-            tx.selectionShare.count({ where: { createdById: userId } }),
-          ]);
-          if (ticketCount > 0 || inquiryCount > 0 || selectionShareCount > 0) {
-            throw fail('HAS_RECORDS', 'HAS_RECORDS');
-          }
-          await tx.user.delete({ where: { id: userId } });
-        });
+        await prisma.$transaction(
+          async (tx) => {
+            if (await wouldLoseLastActiveAdmin(tx, userId, false)) throw fail('LAST_ADMIN', 'LAST_ADMIN');
+            const exists = await tx.user.findUnique({ where: { id: userId }, select: { id: true } });
+            if (!exists) throw fail('P2025', 'NOT_FOUND');
+            // 防级联误删：该用户名下有模型/版本时禁止直接删除——否则 user.delete 会因 schema
+            // onDelete:Cascade 连带硬删其全部模型/版本/收藏/下载/评论/分享（跨 6 表，不可逆，无回收站）。
+            // 要求先在「模型管理」转移归属或先删除这些模型。
+            const [modelCount, versionCount] = await Promise.all([
+              tx.model.count({ where: { createdById: userId } }),
+              tx.modelVersion.count({ where: { createdById: userId } }),
+            ]);
+            if (modelCount > 0 || versionCount > 0) throw fail('HAS_CONTENT', 'HAS_CONTENT');
+            // 业务记录（工单/询价/选型分享）的 user 关联为 FK Restrict，直接删会被数据库拒绝（P2003）。
+            // 这些记录属业务历史、应保留——要求改用「禁用账号」，而非随删用户消失。
+            const [ticketCount, inquiryCount, selectionShareCount] = await Promise.all([
+              tx.supportTicket.count({ where: { userId } }),
+              tx.inquiry.count({ where: { userId } }),
+              tx.selectionShare.count({ where: { createdById: userId } }),
+            ]);
+            if (ticketCount > 0 || inquiryCount > 0 || selectionShareCount > 0) {
+              throw fail('HAS_RECORDS', 'HAS_RECORDS');
+            }
+            await tx.user.delete({ where: { id: userId } });
+          },
+          { isolationLevel: 'Serializable' },
+        );
         await Promise.all([
           revokeAllTokensBefore(userId, nowSeconds()).catch(() => {}),
           cacheDel(`auth:user:${userId}`).catch(() => {}),
@@ -829,6 +868,10 @@ export function createAdminUsersRouter() {
           res.status(400).json({
             detail: '该用户存在关联业务记录，无法直接删除。建议改用「禁用账号」。',
           });
+          return;
+        }
+        if (code === 'P2034') {
+          res.status(409).json({ detail: '操作与并发管理操作冲突，请重试' });
           return;
         }
         res.status(500).json({ detail: '删除用户失败' });

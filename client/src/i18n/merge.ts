@@ -61,6 +61,7 @@ const TRADITIONAL_PHRASE_MAP: Record<string, string> = {
   我的工单: '我的工單',
   下载历史: '下載記錄',
   临时看图: '臨時看圖',
+  在线看图: '在線看圖',
   规格查询: '規格查詢',
   首页: '首頁',
 };

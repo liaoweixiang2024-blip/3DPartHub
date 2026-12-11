@@ -1,5 +1,6 @@
-import { Router, Response } from 'express';
+import { Router, Response, type NextFunction } from 'express';
 import { prisma } from '../../lib/prisma.js';
+import { createLogger } from '../../lib/logger.js';
 import { deleteCloudFiles, keyFromStaticUrl } from '../../lib/storageProvider.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
 import {
@@ -19,6 +20,8 @@ import {
   removeManagedImage,
 } from './shared.js';
 
+const log = createLogger({ component: 'product-wall-items' });
+
 async function invalidateProductWallCache() {
   try {
     const { cacheDelByPrefix } = await import('../../lib/cache.js');
@@ -32,19 +35,29 @@ export function createItemRouter() {
   const router = Router();
 
   // Public: upload images
+  // 权限检查必须放在 multer 之前：multer 会先把文件落盘，检查放 handler 里时
+  // 无权限请求已写完 200×200MB 才 403 且不清理（图库目录也不在 cleanup 七类
+  // 覆盖内）——任何登录账号可借此灌满磁盘。
   router.post(
     '/api/product-wall/upload',
     authMiddleware,
+    async (req: AuthRequest, res: Response, next: NextFunction) => {
+      try {
+        if (req.user && !(await canUploadProductWall(req.user))) {
+          res.status(403).json({ detail: '当前账号没有图库上传权限', code: 'PRODUCT_WALL_UPLOAD_DISABLED' });
+          return;
+        }
+        next();
+      } catch (err) {
+        next(err);
+      }
+    },
     imageUpload.array('files', MULTER_MAX_IMAGE_FILES),
     async (req: AuthRequest, res: Response, next) => {
       try {
         const files = (req.files || []) as Express.Multer.File[];
         if (!files.length) {
           res.status(400).json({ detail: '请选择图片、文件夹或 zip/rar 压缩包' });
-          return;
-        }
-        if (req.user && !(await canUploadProductWall(req.user))) {
-          res.status(403).json({ detail: '当前账号没有图库上传权限', code: 'PRODUCT_WALL_UPLOAD_DISABLED' });
           return;
         }
         await validateProductWallUploadFiles(files);
@@ -343,17 +356,34 @@ export function createItemRouter() {
           where: { id: { in: ids }, deletedAt: { not: null } },
         });
         await prisma.productWallImage.deleteMany({ where: { id: { in: targets.map((t) => t.id) } } });
+        // 行已删，文件删除必须逐个 best-effort：rmSync/云删抛错若冒泡会 500，
+        // 而行已不在——重试 purged:0，孤儿文件无补偿路径。失败仅记日志。
+        const failures: string[] = [];
         for (const item of targets) {
-          removeManagedImage(item.imageUrl);
-          removeManagedImage(item.previewImageUrl);
+          for (const url of [item.imageUrl, item.previewImageUrl]) {
+            try {
+              removeManagedImage(url);
+            } catch (err) {
+              failures.push(String(url));
+              log.warn({ err, url }, 'purge: failed to remove managed image');
+            }
+          }
         }
-        await deleteCloudFiles(
-          targets
-            .flatMap((item) => [item.imageUrl, item.previewImageUrl])
-            .filter((u): u is string => u != null && u.startsWith('/static/'))
-            .map((u) => keyFromStaticUrl(u.split('?')[0])),
-        );
-        res.json({ ok: true, purged: targets.length });
+        try {
+          await deleteCloudFiles(
+            targets
+              .flatMap((item) => [item.imageUrl, item.previewImageUrl])
+              .filter((u): u is string => u != null && u.startsWith('/static/'))
+              .map((u) => keyFromStaticUrl(u.split('?')[0])),
+          );
+        } catch (err) {
+          log.warn({ err, count: targets.length }, 'purge: failed to remove cloud files');
+        }
+        res.json({
+          ok: true,
+          purged: targets.length,
+          ...(failures.length ? { fileCleanupFailures: failures.length } : {}),
+        });
         void invalidateProductWallCache();
       } catch (err) {
         next(err);

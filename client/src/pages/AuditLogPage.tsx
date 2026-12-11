@@ -36,6 +36,7 @@ import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
 import { copyText } from '../lib/clipboard';
 import { getErrorMessage } from '../lib/errorNotifications';
 import { useTranslation } from 'react-i18next';
+import { i18n } from '../i18n';
 import type { TFunction } from 'i18next';
 
 type AuditDetails = {
@@ -195,7 +196,7 @@ const BODY_LABELS: Record<string, string> = {
 };
 
 function formatDateTime(value: string) {
-  return new Date(value).toLocaleString('zh-CN');
+  return new Date(value).toLocaleString(i18n.language || 'zh-CN');
 }
 
 function formatExportTimestamp() {
@@ -472,7 +473,7 @@ function LogRow({
               {resLabel}
             </span>
             <span className="ml-auto whitespace-nowrap text-[10px] text-on-surface-variant/45">
-              {new Date(log.createdAt).toLocaleString('zh-CN', {
+              {new Date(log.createdAt).toLocaleString(i18n.language || 'zh-CN', {
                 month: '2-digit',
                 day: '2-digit',
                 hour: '2-digit',
@@ -1002,7 +1003,9 @@ function AuditLogContent() {
   const headerNavigation = <AuditHeaderActionTabs active={actionGroup} onChange={setActionGroup} />;
 
   const body = (
-    <AdminContentPanel scroll className={isDesktop ? 'h-full overflow-hidden' : undefined}>
+    // 移动端面板必须挂 flex flex-col：面板是普通 block，内层列表的 flex-1 在 block 父级里
+    // 失效（高度随内容增长，overflow-y-auto 永不触发，列表被面板 overflow-hidden 裁死不能滚）
+    <AdminContentPanel scroll className={isDesktop ? 'h-full overflow-hidden' : 'flex h-full min-h-0 flex-col'}>
       {isLoading && logs.length === 0 ? (
         <AdminLoadingState
           rows={isDesktop ? 10 : 8}

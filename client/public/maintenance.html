@@ -103,9 +103,6 @@
     <div class="footer-text" data-mi18n="footer">页面将自动刷新，请勿关闭浏览器</div>
   </div>
   <script>
-    // 维护兜底页多语言：此页在主应用不可用时展示（不能依赖主站 i18n），
-    // 语言判定是主站 parseSupportedLocale 的复刻简化版——localStorage 的
-    // ui_locale 优先，其次浏览器语言，默认简中。六种支持语言全覆盖。
     (function () {
       var TEXT = {
         'zh-CN': { title: '系统维护中', line1: '我们正在进行系统升级，请稍后再访问。', line2: '通常只需要几分钟时间。', footer: '页面将自动刷新，请勿关闭浏览器' },
@@ -144,8 +141,6 @@
       document.title = dict.title;
       document.documentElement.lang = locale;
     })();
-
-    // Apply branding from site config (may not be available during maintenance)
     fetch('/api/settings/public', { method: 'GET', cache: 'no-store' })
       .then(function(res) { return res.ok ? res.json() : null; })
       .then(function(data) {
@@ -155,8 +150,6 @@
         if (s.site_icon) document.getElementById('brandIcon').src = s.site_icon;
       })
       .catch(function() {});
-
-    // Auto-retry every 10 seconds
     setTimeout(function check() {
       fetch('/api/settings/public', { method: 'GET', cache: 'no-store' })
         .then(function(res) {

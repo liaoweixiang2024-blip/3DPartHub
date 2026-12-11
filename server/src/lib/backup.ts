@@ -21,6 +21,7 @@ import {
   cpSync,
   symlinkSync,
 } from 'fs';
+import { readdir as readdirAsync, stat as statAsync, lstat as lstatAsync } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'path';
 import { createInterface } from 'readline';
 import { fileURLToPath } from 'url';
@@ -276,31 +277,85 @@ async function pgDumpToFile(
   }
 }
 
-/** psql with -f flag — works with local install or Docker container */
-function psqlFromFile(dbUrl: string, sqlPath: string, extraArgs: string[], timeout: number) {
+/** spawn 异步执行并等待退出。backup 原先对 psql 导入用 execFileSync——同步调用会
+ * 阻塞整个 worker 事件循环，restoreSqlIntoDatabase 的 5s 进度心跳在导入期间一次都
+ * 发不出去，界面冻结在最后一次进度（GB 级库可达几十分钟），管理员易误判卡死而重启
+ * 容器把恢复打断在破坏性阶段。stderr 持续消费（尾部留作报错信息），超时 SIGKILL 兜底。 */
+function spawnAwait(
+  argv: string[],
+  opts: { timeoutMs: number; env?: NodeJS.ProcessEnv; onTimeout?: () => void },
+): Promise<void> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(argv[0], argv.slice(1), {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: opts.env ?? process.env,
+    });
+    let stderrTail = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        opts.onTimeout?.();
+      } catch {
+        // 超时清理失败不掩盖原始超时错误
+      }
+      child.kill('SIGKILL');
+    }, opts.timeoutMs);
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4096);
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolvePromise();
+        return;
+      }
+      const reason = timedOut
+        ? `进程超时（${Math.round(opts.timeoutMs / 60000)} 分钟）被强制终止`
+        : stderrTail.trim().slice(-2000) || `exit code ${code}`;
+      rejectPromise(new Error(reason));
+    });
+  });
+}
+
+/** psql with -f flag — works with local install or Docker container.
+ * 必须保持异步（spawnAwait）：任何 execFileSync 化都会让导入期进度心跳失效。 */
+async function psqlFromFile(dbUrl: string, sqlPath: string, extraArgs: string[], timeout: number): Promise<void> {
   const container = getDockerContainer();
   if (container) {
     // Copy SQL file into container, run psql, clean up
     const containerPath = `/tmp/restore_${Date.now()}.sql`;
     const dbName = new URL(dbUrl).pathname.replace(/^\//, '');
     const user = new URL(dbUrl).username;
-    execFileSync('docker', ['cp', sqlPath, `${container}:${containerPath}`], {
-      stdio: 'pipe',
-      // GB 级 SQL 在慢盘/网络下 30s 拷不完，用整库恢复超时兜底
-      timeout: DB_RESTORE_TIMEOUT_MS,
-      maxBuffer: EXEC_MAX_BUFFER_BYTES,
-    });
+    // GB 级 SQL 在慢盘/网络下拷贝可能很久，用整库恢复超时兜底
+    await spawnAwait(['docker', 'cp', sqlPath, `${container}:${containerPath}`], { timeoutMs: DB_RESTORE_TIMEOUT_MS });
     try {
       // -q 静默 + stdout 丢弃：psql 导整库时每条语句一行状态输出（SET/INSERT 0 1...），
       // 千万行级大库可达数百 MB，全量进内存会 ENOBUFS 中断恢复
-      execFileSync(
-        'docker',
-        ['exec', container, 'psql', '-U', user, '-d', dbName, '-q', ...extraArgs, '-f', containerPath],
-        { stdio: ['ignore', 'ignore', 'pipe'], timeout },
+      await spawnAwait(
+        ['docker', 'exec', container, 'psql', '-U', user, '-d', dbName, '-q', ...extraArgs, '-f', containerPath],
+        {
+          timeoutMs: timeout,
+          // 超时 SIGKILL 只杀 docker exec 客户端，容器内 psql 仍在写库——不清掉的话
+          // 锁释放后管理员重试恢复会出现两个 psql 并发写同一库。pkill 按 SQL 文件路径
+          // 精确匹配本次导入的进程（containerPath 含毫秒时间戳，唯一）；无匹配/无 pkill
+          // 时非零退出，静默忽略
+          onTimeout: () => {
+            try {
+              spawn('docker', ['exec', container, 'pkill', '-9', '-f', containerPath], { stdio: 'ignore' });
+            } catch {
+              // best-effort
+            }
+          },
+        },
       );
     } finally {
       try {
-        execFileSync('docker', ['exec', container, 'rm', '-f', containerPath], { stdio: 'pipe' });
+        await spawnAwait(['docker', 'exec', container, 'rm', '-f', containerPath], { timeoutMs: 30_000 });
       } catch {
         log.warn({ containerPath }, 'Failed to clean up temporary SQL file in docker container');
       }
@@ -308,9 +363,9 @@ function psqlFromFile(dbUrl: string, sqlPath: string, extraArgs: string[], timeo
   } else {
     const url = new URL(dbUrl);
     const env = { ...process.env, PGPASSWORD: url.password };
-    execFileSync(
-      'psql',
+    await spawnAwait(
       [
+        'psql',
         '-U',
         url.username,
         '-d',
@@ -324,7 +379,7 @@ function psqlFromFile(dbUrl: string, sqlPath: string, extraArgs: string[], timeo
         '-f',
         sqlPath,
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'], timeout, env },
+      { timeoutMs: timeout, env },
     );
   }
 }
@@ -889,22 +944,38 @@ cleanupExpiredSafetySnapshots();
  * 残留：marker 引用的快照一律保留（那是唯一回滚凭据），只删没有任何 marker
  * 指向且超龄的文件，避免目录无限膨胀。
  */
+/**
+ * _safety_snapshots/ 里任何清理通道都不得删除的文件：恢复 marker 本体、自动维护
+ * 模式标志、marker 引用的 pre_restore 快照（后者是中断恢复的唯一回滚凭据）。
+ * 枚举失败会抛错——调用方必须整体跳过删除，绝不许拿空集合当「无可保护」继续删。
+ */
+export function getProtectedSafetySnapshotPaths(): Set<string> {
+  const protectedPaths = new Set<string>();
+  if (!existsSync(SAFETY_SNAPSHOT_DIR)) return protectedPaths;
+  for (const entry of readdirSync(SAFETY_SNAPSHOT_DIR, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.startsWith(RESTORE_IN_PROGRESS_MARKER_PREFIX)) {
+      protectedPaths.add(resolve(join(SAFETY_SNAPSHOT_DIR, entry.name)));
+    }
+  }
+  protectedPaths.add(resolve(RESTORE_AUTO_MAINTENANCE_FLAG));
+  for (const info of detectInterruptedRestores()) {
+    protectedPaths.add(resolve(info.durableSnapshot));
+  }
+  return protectedPaths;
+}
+
 function cleanupExpiredSafetySnapshots(maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
   // 延迟执行：RESTORE_IN_PROGRESS_MARKER_PREFIX / detectInterruptedRestores 声明在文件后部，
   // 模块加载期直接调用会因 TDZ 抛 ReferenceError（过期快照从未被清过）
   setTimeout(() => {
     try {
       if (!existsSync(SAFETY_SNAPSHOT_DIR)) return;
-      const referenced = new Set(detectInterruptedRestores().map((info) => resolve(info.durableSnapshot)));
+      const protectedPaths = getProtectedSafetySnapshotPaths();
       const now = Date.now();
       for (const entry of readdirSync(SAFETY_SNAPSHOT_DIR, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
-        // marker 文件本身不按年龄清理——marker 是否该删由它引用的快照决定
-        if (entry.name.startsWith(RESTORE_IN_PROGRESS_MARKER_PREFIX)) continue;
-        // 自动维护模式标记同样不按年龄清理——误删会让维护模式失去还原凭据（永远开下去）
-        if (entry.name === basename(RESTORE_AUTO_MAINTENANCE_FLAG)) continue;
         const path = join(SAFETY_SNAPSHOT_DIR, entry.name);
-        if (referenced.has(resolve(path))) continue;
+        if (protectedPaths.has(resolve(path))) continue;
         const { mtime } = statSync(path);
         if (now - mtime.getTime() <= maxAgeMs) continue;
         rmSync(path, { force: true });
@@ -1263,8 +1334,9 @@ function assertImportSaveSpawnArgs(archPath: string, originalName: string): void
   if (!isAbsolute(resolved) || resolved.includes('\0') || !existsSync(resolved)) {
     throw new Error('备份文件路径无效');
   }
-  // 控制字符/换行/超长一律拒绝——originalName 会原样传给子进程 argv 与展示在 UI
-  if (/[\r\n -]/.test(originalName) || originalName.length > 255) {
+  // 控制字符/换行/超长一律拒绝——originalName 会原样传给子进程 argv 与展示在 UI。
+  // 必须写成转义序列：这行曾混入原始 NUL/0x1F 字节，grep 会把整份文件当二进制
+  if (/[\u0000-\u001f]/.test(originalName) || originalName.length > 255) {
     throw new Error('备份文件名无效');
   }
 }
@@ -3460,9 +3532,12 @@ async function runRestoreFromArchive(
       if (isFullDump) {
         job.percent = 45;
         job.message = '正在重置数据库...';
-        syncJob(job);
         // 即将 DROP+CREATE 数据库 schema，此后中断会留下不完整数据库，禁止取消。
+        // 必须先落盘 destructiveStarted 再动库（与模块恢复同款）：cancelRestoreJob 从
+        // 磁盘读状态，只写内存的话 DROP 被锁卡住的窗口内取消会 SIGKILL worker——
+        // 库被打断在破坏性阶段且站点对普通用户开放
         job.destructiveStarted = true;
+        syncJob(job);
         t = addLogStart(job, '正在重置数据库 schema（DROP + CREATE）...');
         await resetDatabaseSchema(DB_URL_CLEAN);
         addLogEnd(job, t, '数据库 schema 已重置');
@@ -3728,18 +3803,27 @@ export function getBackupArchivePath(id: string): string | null {
 export async function getBackupStats(): Promise<BackupStats> {
   const staticDir = join(process.cwd(), config.staticDir);
   const uploadDir = join(process.cwd(), config.uploadDir);
-  const modelsDirStats = countDirs(staticDir, moduleStaticDirs('models'));
-  const selectionDirStats = countDirs(staticDir, moduleStaticDirs('selection'));
-  const productWallDirStats = countDirs(staticDir, moduleStaticDirs('product_wall'));
-  const ticketsDirStats = countDirs(staticDir, moduleStaticDirs('tickets'));
-  const inquiriesDirStats = countDirs(staticDir, moduleStaticDirs('inquiries'));
-  const uploadDirStats = countDirs(uploadDir, discoverUploadBackupDirs(uploadDir));
-  const thumbnailCount = countFilesRecursive(
-    join(staticDir, 'thumbnails'),
-    (name) => name.endsWith('.png') || name.endsWith('.jpg'),
-  );
-  const originalFileCount = countFilesRecursive(join(staticDir, 'originals'), isStepFileName);
-  const drawingFileCount = countFilesRecursive(join(staticDir, 'drawings'));
+  const [
+    modelsDirStats,
+    selectionDirStats,
+    productWallDirStats,
+    ticketsDirStats,
+    inquiriesDirStats,
+    uploadDirStats,
+    thumbnailCount,
+    originalFileCount,
+    drawingFileCount,
+  ] = await Promise.all([
+    countDirsAsync(staticDir, moduleStaticDirs('models')),
+    countDirsAsync(staticDir, moduleStaticDirs('selection')),
+    countDirsAsync(staticDir, moduleStaticDirs('product_wall')),
+    countDirsAsync(staticDir, moduleStaticDirs('tickets')),
+    countDirsAsync(staticDir, moduleStaticDirs('inquiries')),
+    countDirsAsync(uploadDir, discoverUploadBackupDirs(uploadDir)),
+    countFilesRecursiveAsync(join(staticDir, 'thumbnails'), (name) => name.endsWith('.png') || name.endsWith('.jpg')),
+    countFilesRecursiveAsync(join(staticDir, 'originals'), isStepFileName),
+    countFilesRecursiveAsync(join(staticDir, 'drawings')),
+  ]);
   let modelCount = 0;
   let totalModelCount = 0;
   let modelGroupCount = 0;
@@ -5375,6 +5459,69 @@ function countDirs(root: string, dirs: string[]): { fileCount: number; totalByte
   );
 }
 
+// ── 管理端统计用异步版 walker：同步 statSync 万级文件会阻塞事件循环数百 ms~秒级，
+// 管理端轮询 getBackupStats 时整站可感卡顿。校验类内部场景继续用同步版无妨。
+async function countFilesAndBytesRecursiveAsync(dir: string): Promise<{ fileCount: number; totalBytes: number }> {
+  let entries;
+  try {
+    entries = await readdirAsync(dir, { withFileTypes: true });
+  } catch {
+    return { fileCount: 0, totalBytes: 0 };
+  }
+  let fileCount = 0;
+  let totalBytes = 0;
+  for (const entry of entries) {
+    if (isIgnoredFileName(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const child = await countFilesAndBytesRecursiveAsync(fullPath);
+      fileCount += child.fileCount;
+      totalBytes += child.totalBytes;
+      continue;
+    }
+    fileCount += 1;
+    try {
+      totalBytes += (await statAsync(fullPath)).size;
+    } catch {
+      // 并发删除等竞态：文件消失不计入
+    }
+  }
+  return { fileCount, totalBytes };
+}
+
+async function countDirsAsync(root: string, dirs: string[]): Promise<{ fileCount: number; totalBytes: number }> {
+  const results = await Promise.all(dirs.map((dir) => countFilesAndBytesRecursiveAsync(join(root, dir))));
+  return results.reduce(
+    (sum, stats) => ({
+      fileCount: sum.fileCount + stats.fileCount,
+      totalBytes: sum.totalBytes + stats.totalBytes,
+    }),
+    { fileCount: 0, totalBytes: 0 },
+  );
+}
+
+async function countFilesRecursiveAsync(dir: string, predicate?: (name: string) => boolean): Promise<number> {
+  let entries;
+  try {
+    entries = await readdirAsync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    if (isIgnoredFileName(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      total += await countFilesRecursiveAsync(fullPath, predicate);
+      continue;
+    }
+    if (!predicate || predicate(entry.name)) total += 1;
+  }
+  return total;
+}
+
 function isArchiveStepEntry(entry: string): boolean {
   const normalized = entry.trim().replace(/\/$/, '');
   const fileName = normalized.split('/').pop();
@@ -5417,8 +5564,17 @@ async function sanitizeSqlDumpStreaming(
   } = {},
 ) {
   // Stream through the SQL dump, filtering out problematic lines
-  const rl = createInterface({ input: createReadStream(source, { encoding: 'utf-8' }), crlfDelay: Infinity });
+  const rs = createReadStream(source, { encoding: 'utf-8' });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
   const ws = createWriteStream(destination, { encoding: 'utf-8' });
+  // 写错误（磁盘满 ENOSPC 等）是异步事件：监听必须挂在使用前，挂到循环结束后
+  // 就是 unhandled 'error' event，直接炸掉整个 worker。出错即中断循环并关流。
+  let wsError: Error | null = null;
+  ws.on('error', (err) => {
+    wsError = err;
+    rl.close();
+    rs.destroy();
+  });
   let pendingAlterTableLine: string | null = null;
   // GB 级 SQL 流式过滤要几分钟，按已处理字节报心跳（行字符数近似字节，进度展示够用）
   const totalBytes = statSync(source).size;
@@ -5470,6 +5626,7 @@ async function sanitizeSqlDumpStreaming(
   };
 
   for await (const line of rl) {
+    if (wsError) throw wsError;
     processedBytes += line.length + 1;
     reportProgress();
     if (options.skipForeignKeys && pendingAlterTableLine !== null) {
@@ -5491,8 +5648,12 @@ async function sanitizeSqlDumpStreaming(
 
     writeIfAllowed(line);
   }
-  if (pendingAlterTableLine !== null) {
+  if (pendingAlterTableLine !== null && !wsError) {
     writeIfAllowed(pendingAlterTableLine);
+  }
+  if (wsError) {
+    ws.destroy();
+    throw wsError;
   }
   ws.end();
   await new Promise<void>((resolve, reject) => {
@@ -5605,11 +5766,13 @@ async function restoreSqlIntoDatabase(
   const startedAt = Date.now();
   try {
     if (options.disableTriggers) {
-      guardedPath = await writeTriggerGuardedSql(sqlPath);
+      // 先落 guardedPath 再生成：写流中途失败（磁盘满等）时半成品文件也能被 finally 清掉
+      guardedPath = join(dirname(sqlPath), `${basename(sqlPath)}.trigger_guarded.sql`);
       restorePath = guardedPath;
+      await writeTriggerGuardedSql(sqlPath);
     }
     options.onProgress?.(0, sqlSizeText);
-    psqlFromFile(dbUrl, restorePath, ['-v', 'ON_ERROR_STOP=1'], DB_RESTORE_TIMEOUT_MS);
+    await psqlFromFile(dbUrl, restorePath, ['-v', 'ON_ERROR_STOP=1'], DB_RESTORE_TIMEOUT_MS);
   } finally {
     if (heartbeat) clearInterval(heartbeat);
     if (guardedPath) rmSync(guardedPath, { force: true });
@@ -5618,11 +5781,24 @@ async function restoreSqlIntoDatabase(
 
 async function writeTriggerGuardedSql(source: string): Promise<string> {
   const destination = join(dirname(source), `${basename(source)}.trigger_guarded.sql`);
-  const rl = createInterface({ input: createReadStream(source, { encoding: 'utf-8' }), crlfDelay: Infinity });
+  const rs = createReadStream(source, { encoding: 'utf-8' });
+  const rl = createInterface({ input: rs, crlfDelay: Infinity });
   const ws = createWriteStream(destination, { encoding: 'utf-8' });
+  // 写错误监听必须挂在使用前（见 sanitizeSqlDumpStreaming 同款注释）
+  let wsError: Error | null = null;
+  ws.on('error', (err) => {
+    wsError = err;
+    rl.close();
+    rs.destroy();
+  });
   ws.write('SET session_replication_role = replica;\n');
   for await (const line of rl) {
+    if (wsError) throw wsError;
     ws.write(line + '\n');
+  }
+  if (wsError) {
+    ws.destroy();
+    throw wsError;
   }
   ws.write('\nSET session_replication_role = origin;\n');
   ws.end();
@@ -6427,16 +6603,17 @@ async function extractMultipleArchiveEntries(
   });
 }
 
-function extractArchiveEntryAsync(archive: string, destination: string, entry: string): Promise<boolean> {
+async function extractArchiveEntryAsync(archive: string, destination: string, entry: string): Promise<boolean> {
+  // 必须真异步（spawn）：GB 级 database.sql 的单条目解压可达数分钟，execFileSync 会
+  // 冻结 worker 事件循环，恢复进度心跳整段假死（与 psqlFromFile 改造同因）
   try {
-    execFileSync('tar', ['xzf', archive, '-C', destination, '--', entry], {
-      stdio: 'pipe',
-      timeout: ARCHIVE_EXTRACT_TIMEOUT_MS,
+    await spawnAwait(['tar', 'xzf', archive, '-C', destination, '--', entry], {
+      timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
     });
-    return Promise.resolve(true);
+    return true;
   } catch (err) {
-    if (isArchiveEntryMissing(err)) return Promise.resolve(false);
-    return Promise.reject(new Error(`提取备份内容失败: ${extractCommandError(err)}`));
+    if (isArchiveEntryMissing(err)) return false;
+    throw new Error(`提取备份内容失败: ${extractCommandError(err)}`);
   }
 }
 
@@ -7187,6 +7364,8 @@ async function countStepModelsInSqlDump(sqlPath: string, onProgress?: (elapsedSe
         statusIndex = columns.findIndex((column) => column === 'status');
         if (formatIndex === -1 || statusIndex === -1) {
           rl.close();
+          // rl.close() 只关接口不关底层读流——GB 级 dump 会继续空转到 EOF，白耗 IO
+          input.destroy();
           return;
         }
         inModelsCopy = true;
@@ -7195,6 +7374,7 @@ async function countStepModelsInSqlDump(sqlPath: string, onProgress?: (elapsedSe
 
       if (line === '\\.') {
         rl.close();
+        input.destroy();
         return;
       }
       if (!line) return;

@@ -619,6 +619,8 @@ export async function startStorageSyncJob(data: {
   scopes?: string[];
   overwrite?: boolean;
   deleteExtraneous?: boolean;
+  /** deleteExtraneous=true 时必须带的协议级二次确认值（服务端校验） */
+  confirm?: string;
 }): Promise<StorageSyncJob> {
   const res = await client.post('/settings/storage/sync', data, { timeout: 30000 });
   return unwrapResponse<StorageSyncJob>(res);

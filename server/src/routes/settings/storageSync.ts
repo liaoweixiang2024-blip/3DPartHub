@@ -10,7 +10,10 @@ import {
   type StorageSyncDirection,
 } from '../../lib/storageSync.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
-import { adminOnly } from './common.js';
+import { adminOnly, requireDangerousConfirm } from './common.js';
+
+/** deleteExtraneous（双向删除「多余」文件，影响面=整站资产）的协议级二次确认值 */
+const STORAGE_SYNC_DELETE_CONFIRM_VALUE = 'EXECUTE_STORAGE_SYNC_DELETE';
 
 function readBodyArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -51,12 +54,21 @@ export function createSettingsStorageSyncRouter() {
   router.post('/api/settings/storage/sync', authMiddleware, async (req: AuthRequest, res: Response) => {
     if (!adminOnly(req, res)) return;
     try {
+      const deleteExtraneous = Boolean(req.body?.deleteExtraneous);
+      // 与 cleanup EXECUTE_CLEANUP 同款：双向删除多余文件属破坏性操作，仅凭布尔参数
+      // 误传即批量删文件——协议级确认值挡住绕过 UI 的直调
+      if (
+        deleteExtraneous &&
+        !requireDangerousConfirm(req, res, STORAGE_SYNC_DELETE_CONFIRM_VALUE, '开启「删除多余文件」的同步')
+      ) {
+        return;
+      }
       const settings = await getAllSettings();
       const job = startStorageSyncJob(settings, {
         direction: readDirection(req.body?.direction),
         scopes: readBodyArray(req.body?.scopes),
         overwrite: Boolean(req.body?.overwrite),
-        deleteExtraneous: Boolean(req.body?.deleteExtraneous),
+        deleteExtraneous,
       });
       res.json(job);
     } catch (error) {

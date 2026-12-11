@@ -16,7 +16,7 @@ import { requestSiteUrl } from '../../lib/requestSiteUrl.js';
 import { optionalString } from '../../lib/requestValidation.js';
 import { sendResourceError } from '../../lib/resourceErrorPage.js';
 import { getSetting } from '../../lib/settings.js';
-import { getVerifiedRequestUser, verifyRequestToken } from '../../middleware/auth.js';
+import { getVerifiedRequestUser, readCookie, verifyRequestToken } from '../../middleware/auth.js';
 import { trackActiveModelDownload } from '../../services/activeModelDownloads.js';
 import { getInvisibleCategoryIds } from '../../services/categoryAccess.js';
 import { enqueueModelDownloadRecord } from '../../services/modelDownloadQueue.js';
@@ -76,6 +76,8 @@ function notifyModelOwnerAboutDownload(
   })();
 }
 
+const MODEL_DOWNLOAD_TOKEN_COOKIE = 'bh_dl';
+
 export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadContext) {
   const router = Router();
 
@@ -84,14 +86,20 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
     const id = req.params.id as string;
     const isHeadRequest = req.method === 'HEAD';
     const queryDownloadToken = optionalString(req.query.download_token, { maxLength: 160 });
+    // 令牌通道优先级：query（历史已分发链接兼容 / iOS UC zip 通道自包含）→ header（fetch
+    // 取流，避免共享 cookie 被并发下载覆盖）→ cookie（纯导航下载，path 收窄到 /api/models）。
+    // 新版客户端默认不再把令牌拼进 URL（v6.2.9）：令牌进 URL 会落浏览器历史与代理访问日志。
+    const headerDownloadToken = optionalString(req.get('x-download-token'), { maxLength: 160 });
+    const cookieDownloadToken = readCookie(req, MODEL_DOWNLOAD_TOKEN_COOKIE);
+    const downloadToken = queryDownloadToken || headerDownloadToken || cookieDownloadToken;
     // 令牌 TTL 内可多次校验（verify 而非一次性 consume）：华为/鸿蒙等浏览器的系统下载
     // 管理器会对同一 URL 发起多次请求（重拉 / Range 续传），一次性令牌在第一次请求即被
     // 销毁，第二次请求 401 → 下载器报「下载失败」（桌面 Chrome 单请求不受影响，此前掩盖
     // 了该问题）。打点只记一次由 claimModelDownloadRecordMark 保证，与图纸/备份令牌同款语义。
-    const downloadTokenPayload = queryDownloadToken ? verifyModelDownloadToken(queryDownloadToken) : null;
+    const downloadTokenPayload = downloadToken ? verifyModelDownloadToken(downloadToken) : null;
     let requestedFormat = optionalString(req.query.format, { maxLength: 20 });
 
-    if (queryDownloadToken) {
+    if (downloadToken) {
       if (!downloadTokenPayload || downloadTokenPayload.modelId !== id) {
         await sendResourceError(req, res, 401, '下载链接已失效，请回到模型详情页重新发起下载', {
           htmlTitle: '下载链接已失效',
@@ -203,8 +211,8 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
       // 限额拒绝时写 rejected 终态标记（见 catch 内 markRejected），同令牌后续请求
       // 一律 429——否则并发窗口内的兄弟请求会以「已打点」跳过限额检查白嫖文件流。
       let markState: 'skip' | 'claimed' | 'marked' | 'rejected' = 'skip';
-      if (queryDownloadToken) {
-        markState = claimModelDownloadRecordMark(queryDownloadToken, downloadTokenPayload?.expiresAt ?? 0);
+      if (downloadToken) {
+        markState = claimModelDownloadRecordMark(downloadToken, downloadTokenPayload?.expiresAt ?? 0);
         if (markState === 'rejected') {
           res.status(429).json({ detail: '今日下载次数已达上限，请明天再试' });
           return;
@@ -248,8 +256,8 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
         if (err instanceof DailyDownloadLimitError) {
           // 写限额拒绝终态标记（不再归还删除——删除挡不住并发窗口内的兄弟请求）：
           // 同令牌的后续请求与出流前复核见到即 429。
-          if (queryDownloadToken) {
-            markModelDownloadRecordRejected(queryDownloadToken, downloadTokenPayload?.expiresAt ?? 0);
+          if (downloadToken) {
+            markModelDownloadRecordRejected(downloadToken, downloadTokenPayload?.expiresAt ?? 0);
           }
           res.status(429).json({ detail: err.message });
           return;
@@ -264,7 +272,7 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
 
     // 限额拒绝终态复核：跳过打点的并发兄弟请求可能在本令牌的限额裁决完成后才到达
     // 出流点——出流前再查一次 rejected 标记，把竞态窗口压到标记写入与流启动的极限间隙。
-    if (queryDownloadToken && isModelDownloadRecordRejected(queryDownloadToken)) {
+    if (downloadToken && isModelDownloadRecordRejected(downloadToken)) {
       res.status(429).json({ detail: '今日下载次数已达上限，请明天再试' });
       return;
     }

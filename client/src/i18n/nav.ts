@@ -32,7 +32,7 @@ const NAV_TRANSLATIONS: Record<string, NavTranslation> = {
   },
   '/temp-viewer': {
     key: 'nav.tempViewer',
-    knownLabels: ['临时看图', 'Temporary Viewer'],
+    knownLabels: ['临时看图', '在线看图', 'Temporary Viewer'],
   },
   '/thread-size': {
     key: 'nav.specs',

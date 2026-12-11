@@ -326,6 +326,7 @@ function ShareResultCard({
                 src={catalogPdf}
                 className="h-80 w-full rounded border border-outline-variant/10"
                 title={t('selectionResult.catalogPdf')}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
               />
             ))}
         </div>

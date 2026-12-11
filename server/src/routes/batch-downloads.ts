@@ -244,12 +244,41 @@ async function lookupFavoriteArchiveEntries(
 
 async function recordArchiveDownloads(req: AuthRequest, res: Response, fileEntries: ArchiveEntry[]): Promise<boolean> {
   const dailyLimit = Number(await getSetting<number>('daily_download_limit')) || 0;
+  const userId = req.user!.userId;
+  const recordable = fileEntries.filter((e) => e.record);
+
+  if (dailyLimit > 0 && recordable.length > 0) {
+    // 先整体预检：逐条记账遇到限额才 429 的话，前面已入账的模型消耗了额度而 zip 没有
+    // 交付。今天已有行数（历史去重=不同模型数）+ 批内真正新增的模型数若超限，整单拒绝。
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const existingPairs = await prisma.download.findMany({
+      where: {
+        userId,
+        OR: recordable.map((e) => ({ modelId: e.record!.modelId, format: e.record!.format })),
+      },
+      select: { modelId: true, format: true },
+    });
+    const existingKeys = new Set(existingPairs.map((p) => `${p.modelId}:${p.format}`));
+    const batchKeys = new Set(recordable.map((e) => `${e.record!.modelId}:${e.record!.format}`));
+    let newCount = 0;
+    for (const key of batchKeys) {
+      if (!existingKeys.has(key)) newCount += 1;
+    }
+    const todayCount = await prisma.download.count({ where: { userId, createdAt: { gte: today } } });
+    if (todayCount + newCount > dailyLimit) {
+      res.status(429).json({
+        detail: `今日下载额度不足：本次新增 ${newCount} 个模型，今日剩余额度 ${Math.max(0, dailyLimit - todayCount)} 个`,
+      });
+      return false;
+    }
+  }
 
   for (const entry of fileEntries) {
     if (!entry.record) continue;
     try {
       await recordModelDownload(prisma, {
-        userId: req.user!.userId,
+        userId,
         ...entry.record,
         dailyLimit,
         noRecord: false,

@@ -122,7 +122,7 @@ export const DEFAULT_NAV: NavItemConfig[] = [
   { label: '模型库', icon: 'dashboard', path: '/', enabled: true },
   { label: '产品选型', icon: 'tune', path: '/selection', enabled: true },
   { label: '产品图库', icon: 'image', path: '/product-wall', enabled: true },
-  { label: '临时看图', icon: 'view_in_ar', path: '/temp-viewer', enabled: true },
+  { label: '在线看图', icon: 'view_in_ar', path: '/temp-viewer', enabled: true },
   { label: '规格查询', icon: 'straighten', path: '/thread-size', enabled: true },
   { label: '我的收藏', icon: 'star', path: '/favorites', enabled: true },
   { label: '我的分享', icon: 'share', path: '/my-shares', enabled: true },

@@ -26,7 +26,7 @@ export interface AuthRequest extends Request {
 
 const ACCESS_COOKIE = 'access_token';
 
-function readCookie(req: Request, name: string): string | undefined {
+export function readCookie(req: Request, name: string): string | undefined {
   const cookie = req.headers.cookie;
   if (!cookie) return undefined;
   for (const part of cookie.split(';')) {

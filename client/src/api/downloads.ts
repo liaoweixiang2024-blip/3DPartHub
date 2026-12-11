@@ -122,11 +122,20 @@ async function requireDownloadAuth() {
   await useAuthStore.getState().checkAndRefreshToken();
 }
 
+/** 模型下载令牌 cookie：令牌不进 URL（落浏览器历史/代理日志），导航与 fetch 请求
+ * 经同源 cookie 自动携带（下载管理器同样带 cookie）。path 收窄到 /api/models。 */
+const MODEL_DOWNLOAD_TOKEN_COOKIE = 'bh_dl';
+
+function setModelDownloadTokenCookie(token: string) {
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `${MODEL_DOWNLOAD_TOKEN_COOKIE}=${encodeURIComponent(token)}; path=/api/models; max-age=3600; samesite=lax${secure}`;
+}
+
 export async function createModelDownloadUrl(
   modelId: string,
   format = 'original',
   options: { noRecord?: boolean } = {},
-): Promise<string> {
+): Promise<{ url: string; token: string }> {
   await requireDownloadAuth();
 
   // noRecord 走令牌请求体（服务端核实确有历史下载记录后写入令牌），
@@ -139,11 +148,14 @@ export async function createModelDownloadUrl(
   const created = unwrapApiData<{ token: string }>(data);
   if (!created?.token) throw new Error(tDownload('browserDownload.createTokenFailed', '创建下载令牌失败'));
 
-  const params = new URLSearchParams({
-    format,
-    download_token: created.token,
-  });
-  return `/api/models/${encodeURIComponent(modelId)}/download?${params.toString()}`;
+  // 令牌写 cookie（导航下载通道），URL 保持干净；token 另行返回给 fetch 取流走
+  // x-download-token 头（共享 cookie 会被并发下载覆盖，fetch 必须自带独立令牌）
+  setModelDownloadTokenCookie(created.token);
+  const params = new URLSearchParams({ format });
+  return {
+    url: `/api/models/${encodeURIComponent(modelId)}/download?${params.toString()}`,
+    token: created.token,
+  };
 }
 
 export async function downloadModelFile(
@@ -153,9 +165,10 @@ export async function downloadModelFile(
 ): Promise<void> {
   const preparedWindow = prepareBrowserDownload();
   try {
-    const href = await createModelDownloadUrl(modelId, format, options);
-    await downloadBrowserFile(href, {
+    const { url, token } = await createModelDownloadUrl(modelId, format, options);
+    await downloadBrowserFile(url, {
       preparedWindow,
+      downloadToken: token,
       // iOS UC 系按扩展名分流：模型文件（CAD/三维格式）才走页内分享管线。
       // 合成名仅作门控提示，真实文件名以响应 Content-Disposition 为准。
       gateFileName: format === 'gltf' ? 'model.glb' : 'model.step',

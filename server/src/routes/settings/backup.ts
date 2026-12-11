@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { Prisma } from '@prisma/client';
 import { Router, Response } from 'express';
 import multer from 'multer';
@@ -244,6 +244,11 @@ function resolveManagedUploadPath(filePath: unknown): string | null {
   if (resolved !== managedUploadRoot && !resolved.startsWith(`${managedUploadRoot}${sep}`)) {
     return null;
   }
+  // 收紧为「上传根第一层的备份归档」：分片合并产物就在这一层（<hex16>_<名>.tar.gz）。
+  // 更深的任意路径（用户附件/模型目录等）一律拒绝——这些目录里的 .tar.gz 可能是普通
+  // 用户预置的文件，防止诱导管理员把它当备份导入。
+  if (resolve(dirname(resolved)) !== managedUploadRoot) return null;
+  if (!isBackupArchiveFilename(basename(resolved))) return null;
   return existsSync(resolved) ? resolved : null;
 }
 

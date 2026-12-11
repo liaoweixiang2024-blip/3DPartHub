@@ -219,6 +219,7 @@ export const enUSAdmin: TranslationMap = {
     dbSizeShort: 'DB {{size}}',
     defaultLocale: 'Default language',
     defaultLocaleDesc: 'Language for first-time visitors; returning users keep their own choice.',
+    materialPreset: 'Material preset',
     defaultMatPreset: 'Default material preset',
     defaultMatPresetDesc: 'Material style used by default when opening model details',
     defaultTheme: 'Default theme',

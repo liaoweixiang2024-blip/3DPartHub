@@ -408,17 +408,28 @@ export async function sweepExpiredProductWallTrash(): Promise<void> {
     });
     if (!expired.length) return;
     await prisma.productWallImage.deleteMany({ where: { id: { in: expired.map((t) => t.id) } } });
+    // 行已删，文件清理必须逐个 best-effort：单个 rm 抛错若冒泡会跳过其余文件与云删，
+    // 且行已不在、下次扫描 findMany 不再返回这些行——孤儿文件永不重试
     for (const item of expired) {
-      removeManagedImage(item.imageUrl);
-      removeManagedImage(item.previewImageUrl);
+      for (const url of [item.imageUrl, item.previewImageUrl]) {
+        try {
+          removeManagedImage(url);
+        } catch (err) {
+          logger.warn({ err, url }, '[product-wall] Trash sweep: failed to remove managed image');
+        }
+      }
     }
-    const { deleteCloudFiles, keyFromStaticUrl } = await import('../../lib/storageProvider.js');
-    await deleteCloudFiles(
-      expired
-        .flatMap((item) => [item.imageUrl, item.previewImageUrl])
-        .filter((u): u is string => u != null && u.startsWith('/static/'))
-        .map((u) => keyFromStaticUrl(u.split('?')[0])),
-    );
+    try {
+      const { deleteCloudFiles, keyFromStaticUrl } = await import('../../lib/storageProvider.js');
+      await deleteCloudFiles(
+        expired
+          .flatMap((item) => [item.imageUrl, item.previewImageUrl])
+          .filter((u): u is string => u != null && u.startsWith('/static/'))
+          .map((u) => keyFromStaticUrl(u.split('?')[0])),
+      );
+    } catch (err) {
+      logger.warn({ err }, '[product-wall] Trash sweep: failed to remove cloud files');
+    }
     logger.warn({ count: expired.length }, '[product-wall] Swept expired trash items (30d retention)');
   } catch (err) {
     // 清理失败不影响主流程，下次访问再试
@@ -801,31 +812,37 @@ export async function createItemsFromUploadedFiles(
   const images = await collectProductWallUploadImages(files);
   const startSortOrder = await nextSortOrder();
   const created: ProductWallItem[] = [];
-  for (const image of images) {
-    const filename = `${randomUUID()}.${image.ext}`;
-    const targetPath = join(PRODUCT_WALL_DIR, filename);
-    if (image.sourcePath) renameSync(image.sourcePath, targetPath);
-    else if (image.buffer) writeFileSync(targetPath, image.buffer);
-    await persistFile(targetPath);
-    const imageUrl = `/static/product-wall/${filename}`;
-    const previewUrl = (await generatePreviewImage(targetPath, imageUrl)) || imageUrl;
-    const title = safeTitle(req.body?.title, image.title || '产品图片');
-    const description = safeDescription(req.body?.description);
-    const row: ProductWallImageRow = await prisma.productWallImage.create({
-      data: {
-        title,
-        description: description || null,
-        kind: normalizeKind(req.body?.kind),
-        imageUrl,
-        previewImageUrl: previewUrl,
-        ratio: image.ratio || '4 / 5',
-        tags: parseTags(req.body?.tags, title),
-        sortOrder: startSortOrder + created.length,
-        status,
-        uploaderId: req.user?.userId,
-      },
-    });
-    created.push(toProductWallItem(row));
+  try {
+    for (const image of images) {
+      const filename = `${randomUUID()}.${image.ext}`;
+      const targetPath = join(PRODUCT_WALL_DIR, filename);
+      if (image.sourcePath) renameSync(image.sourcePath, targetPath);
+      else if (image.buffer) writeFileSync(targetPath, image.buffer);
+      await persistFile(targetPath);
+      const imageUrl = `/static/product-wall/${filename}`;
+      const previewUrl = (await generatePreviewImage(targetPath, imageUrl)) || imageUrl;
+      const title = safeTitle(req.body?.title, image.title || '产品图片');
+      const description = safeDescription(req.body?.description);
+      const row: ProductWallImageRow = await prisma.productWallImage.create({
+        data: {
+          title,
+          description: description || null,
+          kind: normalizeKind(req.body?.kind),
+          imageUrl,
+          previewImageUrl: previewUrl,
+          ratio: image.ratio || '4 / 5',
+          tags: parseTags(req.body?.tags, title),
+          sortOrder: startSortOrder + created.length,
+          status,
+          uploaderId: req.user?.userId,
+        },
+      });
+      created.push(toProductWallItem(row));
+    }
+  } catch (err) {
+    // 中途失败（如某条 create 落库报错）时清掉还没消费掉的源文件，避免图库目录积孤儿
+    cleanupPendingImages(images);
+    throw err;
   }
   return created;
 }

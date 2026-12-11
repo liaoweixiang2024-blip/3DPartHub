@@ -1,4 +1,4 @@
-import { i18n, normalizeLocale } from '../i18n';
+import { i18n } from '../i18n';
 import { isSafeUrl } from './sanitizeHtml';
 
 function isIosLikeDevice() {
@@ -140,6 +140,9 @@ type DownloadRequestOptions = {
    *  "model.step"）；不参与最终落盘命名——命名仍以 Content-Disposition 为准。 */
   gateFileName?: string;
   preparedWindow?: PreparedDownloadWindow;
+  /** 模型下载令牌：fetch 取流时以 x-download-token 头随请求携带（不依赖共享的
+   *  bh_dl cookie——并发下载/断点续传时 cookie 会被后发起的下载覆盖）。 */
+  downloadToken?: string;
 };
 
 type BrowserDocumentOptions = {
@@ -155,16 +158,6 @@ function tDownload(key: string, fallback: string, values?: Record<string, unknow
   return String(i18n.t(key, { defaultValue: fallback, ...values }));
 }
 
-function currentDocumentLang() {
-  const locale = normalizeLocale(i18n.language);
-  if (locale === 'en-US') return 'en';
-  if (locale === 'zh-TW') return 'zh-TW';
-  if (locale === 'ja-JP') return 'ja';
-  if (locale === 'ko-KR') return 'ko';
-  if (locale === 'de-DE') return 'de';
-  return 'zh-CN';
-}
-
 function currentBrowserPath() {
   return `${window.location.pathname}${window.location.search}${window.location.hash}` || '/';
 }
@@ -178,39 +171,70 @@ function escapeHtml(value: string) {
     .replace(/'/g, '&#39;');
 }
 
-function jsonForInlineScript(value: string) {
-  return JSON.stringify(value).replace(/</g, '\\u003c');
-}
-
-function buildDownloadWindowHtml(message = tDownload('browserDownload.preparingDownload', '正在准备下载...')) {
-  const safeMessage = escapeHtml(message);
-  const exitLabel = escapeHtml(tDownload('browserDownload.exit', '退出'));
-  return `<!doctype html><html lang="${currentDocumentLang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${safeMessage}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f8fa;color:#1d1b20;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.exit{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:12px;height:36px;border:0;border-radius:18px;background:#111827;color:#fff;padding:0 14px;font-size:14px;font-weight:600}.box{max-width:280px;padding:20px;text-align:center}.spinner{width:28px;height:28px;margin:0 auto 14px;border:3px solid rgba(0,0,0,.12);border-top-color:#2563eb;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}p{margin:0;font-size:14px;line-height:1.6;color:#555}</style></head><body><button class="exit" onclick="window.close()">${exitLabel}</button><div class="box"><div class="spinner"></div><p>${safeMessage}</p></div></body></html>`;
-}
-
-function buildDocumentViewerHtml(href: string, options: BrowserDocumentOptions = {}) {
-  const title = escapeHtml(options.title || tDownload('browserDownload.filePreview', '文件预览'));
-  const safeHref = escapeHtml(href);
-  const fallbackUrl = options.fallbackUrl || '/';
-  const exitLabel = escapeHtml(tDownload('browserDownload.exit', '退出'));
-  const openLabel = escapeHtml(tDownload('browserDownload.open', '打开'));
-  const fallbackText = escapeHtml(
-    tDownload('browserDownload.documentFallback', '如果图纸没有显示，点右上角“打开”；完成后点左上角“退出”。'),
-  );
-  return `<!doctype html><html lang="${currentDocumentLang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${title}</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111827;color:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.bar{height:calc(52px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 12px 0;display:flex;align-items:center;gap:10px;background:#111827;border-bottom:1px solid rgba(255,255,255,.1);box-sizing:border-box}.exit,.open{height:36px;border:0;border-radius:18px;padding:0 14px;font-size:14px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}.exit{background:#fff;color:#111827}.open{margin-left:auto;background:rgba(255,255,255,.12);color:#fff}.title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:700}.viewer{display:block;width:100%;height:calc(100% - 52px - env(safe-area-inset-top,0px));border:0;background:#f3f4f6}.fallback{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);padding:10px 12px;border-radius:12px;background:rgba(17,24,39,.82);backdrop-filter:blur(12px);font-size:12px;line-height:1.5;color:#d1d5db}</style></head><body><div class="bar"><button class="exit" id="exitButton" type="button">${exitLabel}</button><div class="title">${title}</div><a class="open" href="${safeHref}" target="_self" referrerpolicy="no-referrer">${openLabel}</a></div><iframe class="viewer" src="${safeHref}" title="${title}" referrerpolicy="no-referrer"></iframe><div class="fallback">${fallbackText}</div><script>const fallbackUrl=${jsonForInlineScript(
-    fallbackUrl,
-  )};document.getElementById('exitButton').addEventListener('click',function(){try{window.close()}catch(e){}setTimeout(function(){if(!window.closed)location.href=fallbackUrl},80)})</script></body></html>`;
-}
-
 function updatePreparedWindow(win: PreparedDownloadWindow, message: string) {
+  postToBridge(win, {
+    type: 'bh:progress',
+    message,
+    exitLabel: tDownload('browserDownload.exit', '退出'),
+  });
+}
+
+/** 桥接页就绪等待：window.open 后子窗口加载 /download-bridge.html 有一段真实导航时间，
+ * 期间 postMessage 会丢（旧实现 document.write 不存在这个问题，about:blank 是同步的）。
+ * 就绪判定不能看 readyState：window.open 刚返回时子窗口还是初始 about:blank 文档，
+ * 其 readyState 已经是 'complete'——首条消息会发给尚无监听器的文档而丢失。桥接脚本
+ * 执行的第一行会给子窗口设 __BH_BRIDGE_READY__（导航换文档后 Window 对象全新，不会误判），
+ * opener 同源轮询此标志；就绪结果按窗口缓存，后续消息零延迟。 */
+const bridgeReadyPromises = new WeakMap<Window, Promise<boolean>>();
+
+type BridgeWindow = Window & { __BH_BRIDGE_READY__?: boolean };
+
+function whenBridgeReady(win: Window): Promise<boolean> {
+  const cached = bridgeReadyPromises.get(win);
+  if (cached) return cached;
+  const promise = new Promise<boolean>((resolve) => {
+    const startedAt = Date.now();
+    const tick = () => {
+      if (win.closed) {
+        resolve(false);
+        return;
+      }
+      try {
+        if ((win as BridgeWindow).__BH_BRIDGE_READY__ === true) {
+          resolve(true);
+          return;
+        }
+      } catch {
+        resolve(false);
+        return;
+      }
+      if (Date.now() - startedAt > 4000) {
+        resolve(false);
+        return;
+      }
+      window.setTimeout(tick, 40);
+    };
+    tick();
+  });
+  bridgeReadyPromises.set(win, promise);
+  return promise;
+}
+
+function postToBridge(win: PreparedDownloadWindow, payload: Record<string, unknown>, onNotReady?: () => void) {
   if (!win || win.closed) return;
-  try {
-    win.document.open();
-    win.document.write(buildDownloadWindowHtml(message));
-    win.document.close();
-  } catch {
-    // Cross-context windows may not expose document writes; navigation fallback still works.
-  }
+  void whenBridgeReady(win).then((ready) => {
+    if (!ready || win.closed) {
+      // 桥接页 4s 仍不可用（部署异常把 /download-bridge.html 打回 SPA、极慢网等）：
+      // 消息若发出即丢，交给调用方的降级路径
+      onNotReady?.();
+      return;
+    }
+    try {
+      win.postMessage(payload, window.location.origin);
+    } catch {
+      // 窗口在消息发出前被关掉——静默即可
+    }
+  });
 }
 
 function closePreparedWindow(win: PreparedDownloadWindow) {
@@ -230,7 +254,9 @@ function openPreparedDownloadWindow(fileName = ''): PreparedDownloadWindow {
   if (!shouldIsolateDownloadNavigation() && !shouldUseShareTargetDownload() && !shouldUseVendorBlobDownload(fileName)) {
     return null;
   }
-  const win = window.open('', '_blank');
+  // 窗口内容 = 静态桥接页 /download-bridge.html（CSP 跟随该文档自身响应头而非 opener；
+  // 旧 about:blank + document.write 方案会继承 opener 的 CSP，index.html 收紧 script-src 后必炸）
+  const win = window.open('/download-bridge.html', '_blank');
   if (win) {
     try {
       win.opener = null;
@@ -251,7 +277,7 @@ export function prepareBrowserDocument(
 ): PreparedDownloadWindow {
   // iOS UC 系同上：不开窗，改当前页直接导航到目标（图纸会落站内 pdf.js 查看器）
   if (isIosUcLikeBrowser()) return null;
-  const win = window.open('', '_blank');
+  const win = window.open('/download-bridge.html', '_blank');
   if (win) {
     try {
       win.opener = null;
@@ -333,108 +359,40 @@ async function shareBlobFile(blob: Blob, fileName: string) {
  * 表现为卡死在“请选择存储到文件…”提示页。此页把浮层本身渲染成保存/分享操作页，
  * 分享调用改在该聚焦窗口内先自动尝试一次，失败/挂起时用户仍可点按钮手动触发（手势+聚焦，最可靠）。
  */
-function buildShareTargetHtml(fileName: string, fileSize: number, androidLike = false) {
-  const name = escapeHtml(fileName || 'download');
-  const size = escapeHtml(formatFileSize(fileSize));
-  // iOS 分享面板有「存储到文件」接收方；安卓面板没有——文案按平台区分，避免误导
-  const hint = escapeHtml(
-    androidLike
-      ? tDownload('browserDownload.chooseShareTargetAndroid', '选择分享目标发送文件，或点“直接下载”保存到手机')
-      : tDownload('browserDownload.chooseShareTarget', '请选择“存储到文件”或分享目标'),
-  );
-  const saveLabel = escapeHtml(
-    androidLike
-      ? tDownload('browserDownload.shareFile', '分享')
-      : tDownload('browserDownload.saveOrShare', '保存到文件 / 分享'),
-  );
-  const directLabel = escapeHtml(tDownload('browserDownload.directDownload', '直接下载'));
-  const failText = escapeHtml(tDownload('browserDownload.shareFailed', '无法打开分享面板，请点“直接下载”重试'));
-  const exitLabel = escapeHtml(tDownload('browserDownload.exit', '退出'));
-  return `<!doctype html><html lang="${currentDocumentLang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${name}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f8fa;color:#1d1b20;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.exit{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:12px;height:36px;border:0;border-radius:18px;background:#111827;color:#fff;padding:0 14px;font-size:14px;font-weight:600}.card{box-sizing:border-box;width:min(320px,calc(100vw - 48px));padding:24px 20px;text-align:center;background:#fff;border:1px solid rgba(0,0,0,.06);border-radius:20px;box-shadow:0 12px 32px rgba(17,24,39,.08)}.icon{width:56px;height:56px;margin:0 auto 12px;display:grid;place-items:center;border-radius:16px;background:#111827;color:#fff}.icon svg{width:26px;height:26px}.name{font-size:15px;font-weight:700;word-break:break-all}.size{margin-top:2px;font-size:13px;color:#6b7280}.hint{margin:14px 0 18px;font-size:13px;line-height:1.6;color:#6b7280}.btn{display:flex;width:100%;height:48px;align-items:center;justify-content:center;border:0;border-radius:14px;font-size:15px;font-weight:700}.btn.primary{background:#111827;color:#fff}.btn.ghost{margin-top:10px;background:transparent;border:1.5px solid rgba(17,24,39,.18);color:#374151}.fail{margin:12px 0 0;font-size:12px;line-height:1.5;color:#b91c1c}.fail[hidden]{display:none}</style></head><body><button class="exit" onclick="window.close()">${exitLabel}</button><div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></div><div class="name">${name}</div>${size ? `<div class="size">${size}</div>` : ''}<p class="hint">${hint}</p><button class="btn primary" id="shareBtn" type="button">${saveLabel}</button><button class="btn ghost" id="directBtn" type="button">${directLabel}</button><p class="fail" id="shareFailHint" hidden>${failText}</p></div></body></html>`;
-}
-
 function presentShareTargetWindow(
   win: NonNullable<PreparedDownloadWindow>,
   blob: Blob,
   blobUrl: string,
   fileName: string,
 ) {
-  try {
-    const doc = win.document;
-    doc.open();
-    doc.write(buildShareTargetHtml(fileName, blob.size, !isIosLikeDevice()));
-    doc.close();
-  } catch {
-    // Cross-context windows may not expose document writes; fall back to navigation download.
-    return false;
-  }
-
-  const shareFromWindow = async () => {
-    const realmFile = (win as unknown as { File?: typeof File }).File;
-    const file =
-      realmFile && typeof realmFile === 'function'
-        ? new realmFile([blob], fileName, { type: blob.type || 'application/octet-stream' })
-        : createShareFileFallback(blob, fileName);
-    if (!file) return false;
-    const targetNavigator = win.navigator;
-    if (!targetNavigator || typeof targetNavigator.share !== 'function') return false;
-    const sharePayload = { files: [file], title: file.name };
-    if (typeof targetNavigator.canShare === 'function' && !targetNavigator.canShare(sharePayload)) {
-      return false;
-    }
-    await targetNavigator.share(sharePayload);
-    return true;
-  };
-
-  const failHint = win.document.getElementById('shareFailHint');
-  win.document.getElementById('shareBtn')?.addEventListener('click', () => {
-    failHint?.setAttribute('hidden', '');
-    shareFromWindow()
-      .then((shared) => {
-        if (shared) {
-          closePreparedWindow(win);
-          return;
-        }
-        failHint?.removeAttribute('hidden');
-      })
-      .catch((error: unknown) => {
-        if (isAbortErrorLike(error)) return;
-        failHint?.removeAttribute('hidden');
-      });
+  const androidLike = !isIosLikeDevice();
+  postToBridge(win, {
+    type: 'bh:share',
+    blobUrl,
+    fileName,
+    sizeText: formatFileSize(blob.size),
+    labels: {
+      // iOS 分享面板有「存储到文件」接收方；安卓面板没有——文案按平台区分，避免误导
+      hint: tDownload(
+        androidLike ? 'browserDownload.chooseShareTargetAndroid' : 'browserDownload.chooseShareTarget',
+        androidLike ? '选择分享目标发送文件，或点“直接下载”保存到手机' : '请选择“存储到文件”或分享目标',
+      ),
+      saveLabel: tDownload(
+        androidLike ? 'browserDownload.shareFile' : 'browserDownload.saveOrShare',
+        androidLike ? '分享' : '保存到文件 / 分享',
+      ),
+      directLabel: tDownload('browserDownload.directDownload', '直接下载'),
+      failText: tDownload('browserDownload.shareFailed', '无法打开分享面板，请点“直接下载”重试'),
+      exitLabel: tDownload('browserDownload.exit', '退出'),
+    },
   });
-  win.document.getElementById('directBtn')?.addEventListener('click', () => {
-    // 优先 <a download>（Safari iOS 13+ 官方下载通道），失败再退回整窗导航到 blob:
-    let delivered = false;
-    try {
-      const anchor = win.document.createElement('a');
-      anchor.href = blobUrl;
-      anchor.download = fileName;
-      anchor.rel = 'noopener';
-      anchor.style.display = 'none';
-      win.document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      delivered = true;
-    } catch {
-      delivered = false;
-    }
-    if (!delivered && !navigatePreparedWindowToBlob(win, blobUrl)) {
-      triggerBrowserDownload(blobUrl, fileName);
-    }
+  // 桥接页 4s 仍不可用（部署时序异常、老缓存把新路由打回 SPA 等）：退回主窗分享，
+  // 与旧 document.write 抛错时的主窗兜底对齐
+  void whenBridgeReady(win).then((ready) => {
+    if (ready || win.closed) return;
+    void shareBlobFile(blob, fileName).catch(() => {});
   });
-
-  // 零点击优化：窗口聚焦时先自动拉起一次分享面板；挂起或失败也不阻塞，页面上按钮随时可点。
-  shareFromWindow()
-    .then((shared) => {
-      if (shared) closePreparedWindow(win);
-    })
-    .catch(() => {});
   return true;
-}
-
-function createShareFileFallback(blob: Blob, fileName: string) {
-  if (typeof File === 'undefined') return null;
-  return new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
 }
 
 type VendorDownloadOverlay = {
@@ -542,18 +500,6 @@ function presentVendorDownloadOverlay(
       if (activeVendorOverlay === container) activeVendorOverlay = null;
     },
   };
-}
-
-function navigatePreparedWindowToBlob(win: PreparedDownloadWindow, blobUrl: string) {
-  if (win && !win.closed) {
-    try {
-      win.location.replace(blobUrl);
-      return true;
-    } catch {
-      // Fall through to a normal browser-triggered download.
-    }
-  }
-  return false;
 }
 
 /** 安卓页内取流的单文件内存上限：超过则回退浏览器原生下载（其下载器自己流式落盘，
@@ -691,28 +637,47 @@ export async function downloadBrowserFile(href: string, options: DownloadRequest
     isIosUcLikeBrowser() && isVendorUnfamiliarFile(gateName)
       ? presentVendorDownloadOverlay(tDownload('browserDownload.preparingDownload', '正在准备下载...'), {
           // blob 交付被 UC 静默吞掉，操作卡备好远端 zip 通道（服务端 wrap=zip，
-          // 下载令牌 TTL 内可复用）作为「直接下载」的替代
-          zipHref: href.startsWith('blob:') ? undefined : `${href}${href.includes('?') ? '&' : '?'}wrap=zip`,
+          // 下载令牌 TTL 内可复用）作为「直接下载」的替代。zipHref 是延迟手势——
+          // 点击时共享 cookie 可能已被后续下载覆盖，令牌必须拼进 URL 自包含
+          // （v6.2.7 起该通道即「URL 即凭证」的既定取舍）
+          zipHref:
+            href.startsWith('blob:') || !options.downloadToken
+              ? undefined
+              : `${href}${href.includes('?') ? '&' : '?'}wrap=zip&download_token=${encodeURIComponent(options.downloadToken)}`,
         })
       : null;
   const preparedWindow = options.preparedWindow ?? openPreparedDownloadWindow(gateName);
   updatePreparedWindow(preparedWindow, tDownload('browserDownload.preparingDownload', '正在准备下载...'));
   // 进度写进浮层（节流 600ms；浮层被弹窗拦截器干掉时静默降级，下载照常进行）
   let lastProgressPaint = 0;
-  const { blob, fileName, oversize } = await fetchBlobDownload(href, options, (loadedBytes, totalBytes) => {
-    const now = Date.now();
-    if (now - lastProgressPaint < 600) return;
-    lastProgressPaint = now;
-    const loadedText = formatFileSize(loadedBytes);
-    const message = totalBytes
-      ? tDownload('browserDownload.progressWithTotal', '正在下载… {{loaded}} / {{total}}', {
-          loaded: loadedText,
-          total: formatFileSize(totalBytes),
-        })
-      : tDownload('browserDownload.progress', '正在下载… {{loaded}}', { loaded: loadedText });
-    overlay?.updateProgress(message);
-    updatePreparedWindow(preparedWindow, message);
-  });
+  let blobResult: Awaited<ReturnType<typeof fetchBlobDownload>>;
+  try {
+    blobResult = await fetchBlobDownload(
+      href,
+      options.downloadToken
+        ? { ...options, headers: { ...options.headers, 'x-download-token': options.downloadToken } }
+        : options,
+      (loadedBytes, totalBytes) => {
+        const now = Date.now();
+        if (now - lastProgressPaint < 600) return;
+        lastProgressPaint = now;
+        const loadedText = formatFileSize(loadedBytes);
+        const message = totalBytes
+          ? tDownload('browserDownload.progressWithTotal', '正在下载… {{loaded}} / {{total}}', {
+              loaded: loadedText,
+              total: formatFileSize(totalBytes),
+            })
+          : tDownload('browserDownload.progress', '正在下载… {{loaded}}', { loaded: loadedText });
+        overlay?.updateProgress(message);
+        updatePreparedWindow(preparedWindow, message);
+      },
+    );
+  } catch (err) {
+    // 取流失败（令牌过期/断网/超上限）：必须收起浮层，否则 iOS UC 全屏遮罩卡死在进度页
+    overlay?.close();
+    throw err;
+  }
+  const { blob, fileName, oversize } = blobResult;
   if (oversize || !blob) {
     overlay?.close();
     if (!blob && !oversize) throw new Error(tDownload('browserDownload.batchZipFailed', 'Download failed'));
@@ -758,7 +723,7 @@ export async function downloadBrowserBlob(
     shouldIsolateDownloadNavigation() || shouldUseShareTargetDownload() || (isWeChatBrowser() && isMobileLikeBrowser());
 
   if (preferShareDelivery) {
-    // iOS 主屏 WebApp：浮层已抢走焦点，分享必须改在浮层内进行，否则会静默挂起（见 buildShareTargetHtml 注释）。
+    // iOS 主屏 WebApp：浮层已抢走焦点，分享必须改在浮层内进行，否则会静默挂起（见 presentShareTargetWindow 注释）。
     if (
       preparedWindow &&
       !preparedWindow.closed &&
@@ -827,7 +792,8 @@ export function openBrowserDocument(href: string, options: BrowserDocumentOption
   }
 
   // iOS UC 系不开窗（劫持空白页，见 openPreparedDownloadWindow 注释）：落到底部当前页导航
-  const preparedWindow = options.preparedWindow ?? (isIosUcLikeBrowser() ? null : window.open('about:blank', '_blank'));
+  const preparedWindow =
+    options.preparedWindow ?? (isIosUcLikeBrowser() ? null : window.open('/download-bridge.html', '_blank'));
   if (preparedWindow) {
     try {
       preparedWindow.opener = null;
@@ -838,14 +804,32 @@ export function openBrowserDocument(href: string, options: BrowserDocumentOption
 
   if (shouldIsolateDownloadNavigation()) {
     if (preparedWindow && !preparedWindow.closed) {
-      try {
-        preparedWindow.document.open();
-        preparedWindow.document.write(buildDocumentViewerHtml(href, options));
-        preparedWindow.document.close();
-        return;
-      } catch {
-        // Fall through to direct navigation.
-      }
+      // 桥接页不可就绪时降级：子窗直开目标（等价旧 document.write 失败的 fall-through；
+      // 再失败则当前页跳转，保证图纸总有去处）
+      postToBridge(
+        preparedWindow,
+        {
+          type: 'bh:viewer',
+          href,
+          title: options.title || tDownload('browserDownload.filePreview', '文件预览'),
+          openLabel: tDownload('browserDownload.open', '打开'),
+          exitLabel: tDownload('browserDownload.exit', '退出'),
+          fallbackText: tDownload(
+            'browserDownload.documentFallback',
+            '如果图纸没有显示，点右上角“打开”；完成后点左上角“退出”。',
+          ),
+          fallbackUrl: options.fallbackUrl || '/',
+        },
+        () => {
+          try {
+            if (preparedWindow && !preparedWindow.closed) preparedWindow.location.replace(href);
+            else window.location.href = href;
+          } catch {
+            window.location.href = href;
+          }
+        },
+      );
+      return;
     }
     window.location.href = href;
     return;

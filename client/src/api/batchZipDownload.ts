@@ -150,14 +150,18 @@ export async function downloadBatchZip({
 }: BatchZipDownloadOptions): Promise<BatchZipDownloadResult> {
   const preparedWindow = prepareBrowserDownload();
   await waitForBrowserPaint();
-  const token = getAccessToken();
   let activeUrl = url;
   let activeFields = fields;
-  const buildHeaders = (extra?: Record<string, string>) => ({
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...extra,
-  });
+  // 每次构建头时现取 token：401 自愈刷新后 doFetch 重试必须带上新令牌，
+  // 闭包捕获旧值会让重试必然再吃一次 401（getRequestToken header 优先于 cookie）
+  const buildHeaders = (extra?: Record<string, string>) => {
+    const current = getAccessToken();
+    return {
+      'Content-Type': 'application/json',
+      ...(current ? { Authorization: `Bearer ${current}` } : {}),
+      ...extra,
+    };
+  };
   let resp: Response;
 
   try {

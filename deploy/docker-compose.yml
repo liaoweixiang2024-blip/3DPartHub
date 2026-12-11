@@ -112,6 +112,8 @@ services:
       - uploads-data:/app/uploads
       - static-data:/app/static
       - ./server/static/backups:/app/static/backups
+      # 快照必须 bind 到宿主机（v6.2.2）：留在命名卷里 down -v 会连库带快照一起清掉
+      - ./server/static/_safety_snapshots:/app/static/_safety_snapshots
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://localhost:8000/api/health/ready >/dev/null || exit 1']
       interval: 30s
