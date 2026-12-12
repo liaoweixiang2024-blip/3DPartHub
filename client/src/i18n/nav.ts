@@ -31,7 +31,8 @@ const NAV_TRANSLATIONS: Record<string, NavTranslation> = {
     knownLabels: ['产品图库', '图库', 'Gallery'],
   },
   '/temp-viewer': {
-    key: 'nav.tempViewer',
+    key: 'nav.tempViewerFull',
+    shortKey: 'nav.tempViewer',
     knownLabels: ['临时看图', '在线看图', 'Temporary Viewer'],
   },
   '/thread-size': {

@@ -9,6 +9,8 @@ import {
   type CSSProperties,
   type ChangeEvent,
   type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -280,6 +282,163 @@ export default function TempViewerPage() {
   const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
   const [error, setError] = useState('');
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
+  const [mobileSheetDragOffset, setMobileSheetDragOffset] = useState(0);
+  const mobileSheetRef = useRef<HTMLDivElement>(null);
+  const mobileSheetContentRef = useRef<HTMLDivElement>(null);
+  const sheetDragStartY = useRef(0);
+  const sheetDragStartScrollTop = useRef(0);
+  const sheetDragStartExpanded = useRef(false);
+  const isMouseDraggingSheet = useRef(false);
+  const sheetDragOffsetFrameRef = useRef<number | null>(null);
+  const pendingSheetDragOffsetRef = useRef<number | null>(null);
+
+  // 上滑抽屉手势：与 ModelDetailPage 同款（rAF 节流位移、展开态需内容滚到顶部才允许下滑收起）
+  const setSheetDragOffsetImmediate = useCallback((offset: number) => {
+    if (sheetDragOffsetFrameRef.current != null) {
+      window.cancelAnimationFrame(sheetDragOffsetFrameRef.current);
+      sheetDragOffsetFrameRef.current = null;
+    }
+    pendingSheetDragOffsetRef.current = null;
+    setMobileSheetDragOffset(offset);
+  }, []);
+
+  const scheduleSheetDragOffset = useCallback((offset: number) => {
+    pendingSheetDragOffsetRef.current = offset;
+    if (sheetDragOffsetFrameRef.current != null) return;
+    sheetDragOffsetFrameRef.current = window.requestAnimationFrame(() => {
+      sheetDragOffsetFrameRef.current = null;
+      const nextOffset = pendingSheetDragOffsetRef.current;
+      pendingSheetDragOffsetRef.current = null;
+      if (nextOffset == null) return;
+      setMobileSheetDragOffset(nextOffset);
+    });
+  }, []);
+
+  const updateMobileSheetExpanded = useCallback((expanded: boolean) => {
+    setMobileSheetExpanded(expanded);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (sheetDragOffsetFrameRef.current != null) window.cancelAnimationFrame(sheetDragOffsetFrameRef.current);
+    };
+  }, []);
+
+  const beginSheetDrag = useCallback(
+    (clientY: number) => {
+      sheetDragStartY.current = clientY;
+      sheetDragStartScrollTop.current = mobileSheetContentRef.current?.scrollTop || 0;
+      sheetDragStartExpanded.current = mobileSheetExpanded;
+      setSheetDragOffsetImmediate(0);
+    },
+    [mobileSheetExpanded, setSheetDragOffsetImmediate],
+  );
+
+  const moveSheetDrag = useCallback(
+    (clientY: number) => {
+      const dy = clientY - sheetDragStartY.current;
+
+      if (sheetDragStartExpanded.current) {
+        const canCloseFromTop =
+          sheetDragStartScrollTop.current <= 4 && (mobileSheetContentRef.current?.scrollTop || 0) <= 4;
+        if (dy > 0 && canCloseFromTop) {
+          scheduleSheetDragOffset(Math.min(dy, 180));
+          return true;
+        }
+        return false;
+      }
+
+      if (dy < 0) {
+        scheduleSheetDragOffset(Math.max(dy, -90));
+        return true;
+      }
+
+      return false;
+    },
+    [scheduleSheetDragOffset],
+  );
+
+  const endSheetDrag = useCallback(
+    (clientY: number) => {
+      const dy = clientY - sheetDragStartY.current;
+      const closeFromTop = sheetDragStartScrollTop.current <= 4;
+
+      if (sheetDragStartExpanded.current && dy > 80 && closeFromTop) {
+        updateMobileSheetExpanded(false);
+      } else if (!sheetDragStartExpanded.current && dy < -50) {
+        updateMobileSheetExpanded(true);
+      }
+
+      setSheetDragOffsetImmediate(0);
+    },
+    [setSheetDragOffsetImmediate, updateMobileSheetExpanded],
+  );
+
+  const handleSheetTouchStart = useCallback(
+    (e: ReactTouchEvent<HTMLDivElement>) => {
+      beginSheetDrag(e.touches[0].clientY);
+    },
+    [beginSheetDrag],
+  );
+
+  const handleSheetTouchEnd = useCallback(
+    (e: ReactTouchEvent<HTMLDivElement>) => {
+      endSheetDrag(e.changedTouches[0].clientY);
+    },
+    [endSheetDrag],
+  );
+
+  useEffect(() => {
+    const sheet = mobileSheetRef.current;
+    if (!sheet) return;
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!touch) return;
+
+      if (moveSheetDrag(touch.clientY)) {
+        event.preventDefault();
+      }
+    };
+
+    sheet.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return () => {
+      sheet.removeEventListener('touchmove', handleTouchMove);
+    };
+    // isDesktop 切换会重挂移动分支的抽屉节点，依赖它保证监听器跟着重绑
+  }, [moveSheetDrag, isDesktop]);
+
+  const handleSheetMouseDown = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      isMouseDraggingSheet.current = true;
+      beginSheetDrag(e.clientY);
+
+      const handleWindowMouseMove = (event: MouseEvent) => {
+        if (!isMouseDraggingSheet.current) return;
+        if (moveSheetDrag(event.clientY)) {
+          event.preventDefault();
+        }
+      };
+
+      const handleWindowMouseUp = (event: MouseEvent) => {
+        if (!isMouseDraggingSheet.current) return;
+        isMouseDraggingSheet.current = false;
+        endSheetDrag(event.clientY);
+        window.removeEventListener('mousemove', handleWindowMouseMove);
+        window.removeEventListener('mouseup', handleWindowMouseUp);
+      };
+
+      window.addEventListener('mousemove', handleWindowMouseMove);
+      window.addEventListener('mouseup', handleWindowMouseUp);
+    },
+    [beginSheetDrag, endSheetDrag, moveSheetDrag],
+  );
+
+  const cancelSheetDrag = useCallback(() => {
+    isMouseDraggingSheet.current = false;
+    setMobileSheetDragOffset(0);
+  }, []);
 
   useEffect(() => {
     previewRef.current = preview;
@@ -887,14 +1046,20 @@ export default function TempViewerPage() {
           ) : null}
 
           <div
+            ref={mobileSheetRef}
+            onTouchStart={handleSheetTouchStart}
+            onTouchEnd={handleSheetTouchEnd}
+            onTouchCancel={cancelSheetDrag}
+            onMouseDown={handleSheetMouseDown}
             className="absolute bottom-0 left-0 right-0 z-30 flex flex-col overflow-hidden rounded-t-2xl border-t border-outline-variant/10 bg-surface-container-low shadow-bottom-panel"
             style={{
               // 与 ModelDetailPage 同款：height 过渡每帧 layout 整棵内容树（低端机掉帧），
-              // 固定满高 + translateY（百分比相对自身高度，calc(100% - peek) = 底部对齐露出 peek）
+              // 固定满高 + translate3d（calc(100% - peek) = 底部对齐露出 peek）；拖拽中停用过渡跟手
               height: '94%',
-              transform: `translateY(${mobileSheetExpanded ? '0px' : `calc(100% - ${peekHeight}px)`})`,
-              transition: 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+              transform: `translate3d(0, calc(${mobileSheetExpanded ? '0px' : `100% - ${peekHeight}px`} + ${mobileSheetDragOffset}px), 0)`,
+              transition: mobileSheetDragOffset === 0 ? 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
               willChange: 'transform',
+              backfaceVisibility: 'hidden',
             }}
           >
             <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-2.5">
@@ -911,7 +1076,7 @@ export default function TempViewerPage() {
               <button
                 type="button"
                 aria-label={mobileSheetExpanded ? t('tempViewer.collapseDetails') : t('tempViewer.expandDetails')}
-                onClick={() => setMobileSheetExpanded((value) => !value)}
+                onClick={() => updateMobileSheetExpanded(!mobileSheetExpanded)}
                 className="flex flex-1 justify-center"
               >
                 <span className="h-1 w-9 rounded-full bg-on-surface-variant/25" />
@@ -958,11 +1123,12 @@ export default function TempViewerPage() {
             {/* 常驻渲染（收起态在屏外），避免展开瞬间挂载内容树掉帧。
                 收起态叠一层 translateY(peek)：peekHeight 略大于手柄+peek 条实际高度，不补偿会露内容顶部一截 */}
             <div
+              ref={mobileSheetContentRef}
               className="min-h-0 flex-1 overflow-y-auto scrollbar-hidden"
               inert={!mobileSheetExpanded}
               style={{
                 transform: mobileSheetExpanded ? 'none' : `translateY(${peekHeight}px)`,
-                transition: 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+                transition: mobileSheetDragOffset === 0 ? 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
               }}
             >
               <div className="space-y-4 px-4 pb-8">
