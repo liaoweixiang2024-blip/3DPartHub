@@ -12,6 +12,7 @@ import {
   exportSelectionCategories,
   type SelectionCategory,
 } from '../../api/selections';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import Icon from '../shared/Icon';
 
 const MODAL_OVERLAY_CLASS = 'fixed inset-0 z-[320] bg-black/50 p-0 sm:flex sm:items-center sm:justify-center sm:p-4';
@@ -90,7 +91,7 @@ export function SelectionExportModal({
       toast(t('selectionAdmin.exportDoneToast', { count: ids.length }), 'success');
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('selectionAdmin.exportFailed'), 'error');
+      toast(getErrorMessage(err, t('selectionAdmin.exportFailed')), 'error');
     } finally {
       setExporting(false);
     }
@@ -227,7 +228,7 @@ export function SelectionImportModal({
       setPreview(data);
       setPhase('preview');
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('selectionAdmin.packageParseFailed'), 'error');
+      toast(getErrorMessage(err, t('selectionAdmin.packageParseFailed')), 'error');
       setFileName('');
     } finally {
       setBusy(false);
@@ -256,7 +257,7 @@ export function SelectionImportModal({
         toast(t('selectionAdmin.importDoneToast', { cats: catPart, products: prodPart }), 'success');
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('selectionAdmin.importFailed'), 'error');
+      toast(getErrorMessage(err, t('selectionAdmin.importFailed')), 'error');
     } finally {
       setBusy(false);
     }

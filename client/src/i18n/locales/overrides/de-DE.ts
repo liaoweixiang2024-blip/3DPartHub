@@ -127,7 +127,7 @@ export const deDETranslation: TranslationMap = {
     createDrawingTokenFailed: 'Zeichnungszugriffstoken konnte nicht erstellt werden',
     createTokenFailed: 'Download-Token konnte nicht erstellt werden',
     documentFallback: 'Wenn die Zeichnung nicht angezeigt wird, tippen Sie auf „Öffnen“; danach auf „Beenden“.',
-    downloadFailedWithStatus: 'Download fehlgeschlagen: {{status}}',
+    downloadFailed: 'Download fehlgeschlagen',
     exit: 'Beenden',
     filePreview: 'Dateivorschau',
     open: 'Öffnen',
@@ -738,7 +738,6 @@ export const deDETranslation: TranslationMap = {
       'Das OCCT-WASM-Modul ist nicht geladen. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu.',
     unsupportedFormat: 'Nicht unterstütztes Format: {{name}}',
     parseFail: 'Modelldatei konnte nicht geparst werden',
-    loadFail: 'Laden fehlgeschlagen: {{status}}',
   },
   uploadModal: {
     speedCalculating: 'Wird berechnet',
@@ -2719,6 +2718,7 @@ export const deDEAccessTranslation: TranslationMap = {
     rateLimit: 'Zu viele Anfragen. Bitte später erneut versuchen',
     rateLimitBase: 'Zu viele Anfragen',
     rateLimitWithWait: '{{message}}. Bitte nach {{time}} erneut versuchen',
+    requestTimeout: 'Zeitüberschreitung der Anfrage. Bitte später erneut versuchen',
     resourceNotFound: 'Die angeforderte Ressource existiert nicht',
     retryMinutes: '{{count}} Min.',
     retrySeconds: '{{count}} Sek.',
@@ -2733,7 +2733,6 @@ export const deDEAccessTranslation: TranslationMap = {
     reload: 'Neu laden',
     title: 'Seitenfehler',
     toast: 'Seitenfehler. Bitte aktualisieren und erneut versuchen',
-    unknown: 'Ein unbekannter Fehler ist aufgetreten',
   },
   maintenance: {
     checking: 'Prüfung läuft',

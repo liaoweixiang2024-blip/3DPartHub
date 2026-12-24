@@ -1,4 +1,5 @@
 import { i18n } from '../i18n';
+import { httpErrorMessage } from './errorNotifications';
 import { isSafeUrl } from './sanitizeHtml';
 
 function isIosLikeDevice() {
@@ -545,10 +546,7 @@ async function fetchBlobDownload(
       if (!response.ok) {
         const text = await response.text().catch(() => '');
         throw new Error(
-          text ||
-            tDownload('browserDownload.downloadFailedWithStatus', '下载失败: {{status}}', {
-              status: response.status,
-            }),
+          httpErrorMessage(response.status, text, tDownload('browserDownload.downloadFailed', '下载失败')),
         );
       }
       // 续传请求被中间层剥 Range 回 200 全量：已收内容作废、从头计

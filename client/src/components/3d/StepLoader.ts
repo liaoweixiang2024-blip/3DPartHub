@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { i18n } from '../../i18n';
+import { httpStatusText } from '../../lib/errorNotifications';
 
 interface MeshAttribute {
   array: ArrayLike<number>;
@@ -127,7 +128,9 @@ export async function loadCadFromUrl(
 ): Promise<THREE.Group> {
   onProgress?.(3);
   const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(i18n.t('modelAdminComp.loadFail', { status: response.status }));
+  if (!response.ok) {
+    throw new Error(httpStatusText(response.status, i18n.t('viewer.errors.modelLoadFailed')));
+  }
 
   const total = Number(response.headers.get('Content-Length') || 0);
   let buffer: ArrayBuffer;

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { modelApi } from '../../api/models';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { dialogPanelMotion } from '../../lib/motion';
 import Icon from '../shared/Icon';
 import { useToast } from '../shared/Toast';
@@ -50,7 +51,7 @@ export default function ImportPreviewDialog({
       onImported();
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('modelAdminComp.importFail'), 'error');
+      toast(getErrorMessage(err, t('modelAdminComp.importFail')), 'error');
       setUploading(false);
     }
   }, [file, model.model_id, model.name, onClose, onImported, toast, uploading]);

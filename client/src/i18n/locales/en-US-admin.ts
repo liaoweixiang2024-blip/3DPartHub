@@ -1133,7 +1133,6 @@ export const enUSAdmin: TranslationMap = {
     apiChunkUploadFailedGeneric: 'Chunk upload failed',
     apiGetDownloadTokenFailed: 'Failed to get a download token',
     apiImportFailed: 'Import failed',
-    apiImportFailedStatus: 'Import failed ({{status}})',
     apiImportPollLost:
       'The import is still running in the background but the progress API is unreachable; refresh later to confirm',
     apiImportResponseInvalid: 'Invalid import response',
@@ -1152,7 +1151,6 @@ export const enUSAdmin: TranslationMap = {
       'The restore is still running in the background but the progress API is unreachable; refresh later to confirm',
     apiRestoreStillWaiting: 'Restoring in the background or the service is reconnecting; keep waiting...',
     apiSaveBackupFailed: 'Failed to save backup',
-    apiSaveFailedStatus: 'Save failed ({{status}})',
     apiStartBackupFailed: 'Failed to start backup',
     apiStartRestoreFailed: 'Failed to start restore',
     apiStartSaveJobFailed: 'Failed to start the save job',

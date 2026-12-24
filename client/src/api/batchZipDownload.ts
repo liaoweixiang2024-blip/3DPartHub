@@ -7,6 +7,7 @@ import {
   shouldUseVendorBlobDownload,
   shouldUseIsolatedBrowserDownload,
 } from '../lib/browserDownload';
+import { httpErrorMessage } from '../lib/errorNotifications';
 import { getAccessToken, useAuthStore } from '../stores/useAuthStore';
 import { unwrapApiData } from './response';
 
@@ -84,14 +85,7 @@ function submitPostDownload(url: string, fields: Record<string, BatchFieldValue>
 }
 
 async function readDownloadError(resp: Response, fallback: string): Promise<string> {
-  const data = await resp.json().catch(() => null);
-  if (data && typeof data === 'object') {
-    const payload = data as { message?: unknown; detail?: unknown; error?: unknown };
-    if (typeof payload.message === 'string' && payload.message) return payload.message;
-    if (typeof payload.detail === 'string' && payload.detail) return payload.detail;
-    if (typeof payload.error === 'string' && payload.error) return payload.error;
-  }
-  return fallback;
+  return httpErrorMessage(resp.status, await resp.json().catch(() => null), fallback);
 }
 
 async function saveBatchBlobResponse(

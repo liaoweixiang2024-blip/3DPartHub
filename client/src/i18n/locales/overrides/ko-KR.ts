@@ -119,7 +119,7 @@ export const koKRTranslation: TranslationMap = {
     createDrawingTokenFailed: '도면 접근 토큰 생성에 실패했습니다',
     createTokenFailed: '다운로드 토큰 생성에 실패했습니다',
     documentFallback: '도면이 표시되지 않으면 “열기”를 누르세요. 완료 후 “나가기”를 누릅니다.',
-    downloadFailedWithStatus: '다운로드 실패: {{status}}',
+    downloadFailed: '다운로드 실패',
     exit: '나가기',
     filePreview: '파일 미리보기',
     open: '열기',
@@ -715,7 +715,6 @@ export const koKRTranslation: TranslationMap = {
       'OCCT WASM 모듈이 로드되지 않았습니다. 네트워크 연결을 확인하고 페이지를 새로고침하여 다시 시도하세요.',
     unsupportedFormat: '지원하지 않는 형식입니다: {{name}}',
     parseFail: '모델 파일을 분석할 수 없습니다',
-    loadFail: '로드 실패: {{status}}',
   },
   uploadModal: {
     speedCalculating: '계산 중',
@@ -2588,6 +2587,7 @@ export const koKRAccessTranslation: TranslationMap = {
     rateLimit: '요청이 너무 많습니다. 잠시 후 다시 시도하세요',
     rateLimitBase: '요청이 너무 많습니다',
     rateLimitWithWait: '{{message}}. {{time}} 후 다시 시도하세요',
+    requestTimeout: '요청 시간이 초과되었습니다. 잠시 후 다시 시도하세요',
     resourceNotFound: '요청한 리소스가 존재하지 않습니다',
     retryMinutes: '{{count}}분',
     retrySeconds: '{{count}}초',
@@ -2602,7 +2602,6 @@ export const koKRAccessTranslation: TranslationMap = {
     reload: '다시 불러오기',
     title: '페이지 오류',
     toast: '페이지 오류입니다. 새로고침 후 다시 시도하세요',
-    unknown: '알 수 없는 오류가 발생했습니다',
   },
   maintenance: {
     checking: '확인 중',

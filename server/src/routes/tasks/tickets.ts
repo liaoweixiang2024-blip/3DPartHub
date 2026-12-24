@@ -401,7 +401,7 @@ export function createSupportTicketRouter() {
   router.put('/api/tickets/:id', authMiddleware, requireRole('ADMIN'), async (req: AuthRequest, res: Response) => {
     try {
       if (!prisma) {
-        res.status(500).json({ error: 'DB unavailable' });
+        res.status(500).json({ error: '数据库暂不可用，请稍后重试' });
         return;
       }
       const { status } = req.body;
@@ -477,7 +477,7 @@ export function createSupportTicketRouter() {
     const ticketId = param(req, 'id');
     try {
       if (!prisma) {
-        res.status(500).json({ detail: 'DB unavailable' });
+        res.status(500).json({ detail: '数据库暂不可用，请稍后重试' });
         return;
       }
       const ticket = await prisma.supportTicket.findUnique({
@@ -665,7 +665,7 @@ export function createSupportTicketRouter() {
       }
       try {
         if (!prisma) {
-          res.status(500).json({ detail: 'DB unavailable' });
+          res.status(500).json({ detail: '数据库暂不可用，请稍后重试' });
           return;
         }
         const ticket = await prisma.supportTicket.findUnique({ where: { id: ticketId } });

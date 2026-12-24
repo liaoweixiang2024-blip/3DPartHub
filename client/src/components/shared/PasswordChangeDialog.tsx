@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { authApi } from '../../api/auth';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { useAuthStore } from '../../stores/useAuthStore';
 import DialogOverlay from './DialogOverlay';
 import Icon from './Icon';
@@ -46,9 +47,7 @@ export default function PasswordChangeDialog({ open, onClose }: { open: boolean;
         window.location.replace('/login');
       }, 1000);
     } catch (err: unknown) {
-      const data = (err as { response?: { data?: { message?: string; detail?: string } } }).response?.data;
-      const msg = data?.message || data?.detail || t('profile.password.changeFailed');
-      setError(msg);
+      setError(getErrorMessage(err, t('profile.password.changeFailed')));
     } finally {
       setLoading(false);
     }

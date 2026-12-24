@@ -5,6 +5,7 @@ import { type CategoryItem } from '../../api/categories';
 import { openModelDrawing } from '../../api/downloads';
 import { modelApi, type DrawingRef } from '../../api/models';
 import { getBusinessConfig } from '../../lib/businessConfig';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { AdminButton, AdminIconButton } from '../shared/AdminControls';
 import CategorySelect from '../shared/CategorySelect';
 import DialogOverlay from '../shared/DialogOverlay';
@@ -299,12 +300,7 @@ bash /opt/3dparthub/install-gmsh.sh
                             );
                             ok = true;
                           } catch (err) {
-                            const message = (err as { response?: { data?: { detail?: string } } })?.response?.data
-                              ?.detail;
-                            toast(
-                              message || (err instanceof Error ? err.message : t('modelAdminPage.stdConvertFailed')),
-                              'error',
-                            );
+                            toast(getErrorMessage(err, t('modelAdminPage.stdConvertFailed')), 'error');
                           } finally {
                             setRegenerating(false);
                           }
@@ -344,12 +340,7 @@ bash /opt/3dparthub/install-gmsh.sh
                             toast(t('modelAdminPage.fixConvertDone'), 'success');
                             ok = true;
                           } catch (err) {
-                            const message = (err as { response?: { data?: { detail?: string } } })?.response?.data
-                              ?.detail;
-                            toast(
-                              message || (err instanceof Error ? err.message : t('modelAdminPage.fixConvertFailed')),
-                              'error',
-                            );
+                            toast(getErrorMessage(err, t('modelAdminPage.fixConvertFailed')), 'error');
                           } finally {
                             setGmshBusy(false);
                           }

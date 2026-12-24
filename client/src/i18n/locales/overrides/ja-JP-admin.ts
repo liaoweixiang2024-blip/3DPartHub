@@ -1161,7 +1161,6 @@ export const jaJPAdminTranslation: TranslationMap = {
     apiChunkUploadFailedGeneric: 'チャンクのアップロードに失敗しました',
     apiGetDownloadTokenFailed: 'ダウンロードトークンの取得に失敗しました',
     apiImportFailed: 'インポートに失敗しました',
-    apiImportFailedStatus: 'インポートに失敗しました（{{status}}）',
     apiImportPollLost:
       'インポート保存はバックグラウンドで実行中ですが、進捗 API に一時的に接続できません。後でページを更新して結果をご確認ください',
     apiImportResponseInvalid: 'インポートレスポンスが異常です',
@@ -1180,7 +1179,6 @@ export const jaJPAdminTranslation: TranslationMap = {
       '復元はバックグラウンドで実行中ですが、進捗 API に一時的に接続できません。後でページを更新して結果をご確認ください',
     apiRestoreStillWaiting: 'バックグラウンドで復元中、またはサービス再接続中のため、タスクは待機を続けます...',
     apiSaveBackupFailed: 'バックアップの保存に失敗しました',
-    apiSaveFailedStatus: '保存に失敗しました（{{status}}）',
     apiStartBackupFailed: 'バックアップの開始に失敗しました',
     apiStartRestoreFailed: '復元の開始に失敗しました',
     apiStartSaveJobFailed: '保存タスクの開始に失敗しました',

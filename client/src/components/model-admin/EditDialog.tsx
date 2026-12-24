@@ -12,6 +12,7 @@ import Icon from '../../components/shared/Icon';
 import ModelThumbnail from '../../components/shared/ModelThumbnail';
 import { useToast } from '../../components/shared/Toast';
 import { getBusinessConfig } from '../../lib/businessConfig';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { MODEL_SOURCE_ACCEPT, MODEL_SOURCE_FORMATS, MODEL_SOURCE_LABEL } from './shared';
 import { useTranslation } from 'react-i18next';
 
@@ -180,7 +181,7 @@ export default function EditDialog({
       ok = true;
     } catch (err) {
       // 带上真实原因（如「转换子进程异常退出」「gmsh 转换失败」），只弹「重新生成失败」无法定位
-      toast(err instanceof Error && err.message ? err.message : t('modelAdminComp.regenFail'), 'error');
+      toast(getErrorMessage(err, t('modelAdminComp.regenFail')), 'error');
     } finally {
       setRegenerating(false);
     }

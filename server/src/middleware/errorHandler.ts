@@ -43,7 +43,16 @@ export function errorHandler(err: Error, _req: Request, res: Response, _next: Ne
       res.status(413).json(formatError(413, '文件大小超过限制'));
       return;
     }
-    res.status(400).json(formatError(400, err.message || '上传参数无效'));
+    // multer 其余错误原文是英文开发文案（Unexpected field / Too many parts…），不直接下发给用户
+    const uploadErrorMessages: Record<string, string> = {
+      LIMIT_UNEXPECTED_FILE: '上传字段无效',
+      LIMIT_FILE_COUNT: '文件数量超出限制',
+      LIMIT_FIELD_COUNT: '上传字段数量超出限制',
+      LIMIT_FIELD_VALUE: '上传字段内容超出限制',
+      LIMIT_FIELD_KEY: '上传字段名超出限制',
+      LIMIT_PART_COUNT: '上传分片数量超出限制',
+    };
+    res.status(400).json(formatError(400, uploadErrorMessages[uploadError.code || ''] || '上传参数无效'));
     return;
   }
 

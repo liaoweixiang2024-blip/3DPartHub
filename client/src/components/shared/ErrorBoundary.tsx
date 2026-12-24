@@ -31,6 +31,7 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
+    console.error('[ErrorBoundary]', error);
     notifyGlobalError(error, i18n.t('errorBoundary.toast'));
   }
 
@@ -48,9 +49,7 @@ export default class ErrorBoundary extends Component<Props, State> {
             {legacyBrowser ? i18n.t('errorBoundary.outdatedTitle') : i18n.t('errorBoundary.title')}
           </h2>
           <p className="text-on-surface-variant text-sm max-w-md text-center">
-            {legacyBrowser
-              ? i18n.t('errorBoundary.outdatedDescription')
-              : this.state.error?.message || i18n.t('errorBoundary.unknown')}
+            {legacyBrowser ? i18n.t('errorBoundary.outdatedDescription') : i18n.t('toast.runtimeError')}
           </p>
           <button
             onClick={() => {

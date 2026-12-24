@@ -9,6 +9,7 @@ import {
   type Inquiry,
   type InquirySalesAssignmentParams,
 } from '../../api/inquiries';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { AdminButton, AdminIconButton } from '../shared/AdminControls';
 import { APP_FIELD_LABEL_CLASS, AppTextArea, AppTextInput } from '../shared/FormControls';
 import SelectMenu from '../shared/SelectMenu';
@@ -131,11 +132,7 @@ export default function InquirySalesAssignmentDialog({
       onAssigned(updated);
       onClose();
     } catch (err: unknown) {
-      const resp = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-      const data = typeof resp === 'object' && resp !== null ? (resp as Record<string, unknown>).data : undefined;
-      const detail = typeof data === 'object' && data !== null ? (data as Record<string, unknown>).detail : undefined;
-      const errMsg = err instanceof Error ? err.message : t('inquiryAdminPage.assignFail');
-      toast(String(detail) || errMsg, 'error');
+      toast(getErrorMessage(err, t('inquiryAdminPage.assignFail')), 'error');
     } finally {
       setSubmitting(false);
     }

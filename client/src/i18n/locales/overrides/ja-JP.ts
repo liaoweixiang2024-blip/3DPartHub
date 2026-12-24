@@ -41,6 +41,7 @@ export const jaJPTranslation: TranslationMap = {
     rateLimit: 'リクエストが多すぎます。しばらくしてから再試行してください',
     rateLimitBase: 'リクエストが多すぎます',
     rateLimitWithWait: '{{message}}。{{time}}後に再試行してください',
+    requestTimeout: 'リクエストがタイムアウトしました。しばらくしてから再試行してください',
     resourceNotFound: 'リクエストしたリソースが存在しません',
     retryMinutes: '{{count}}分',
     retrySeconds: '{{count}}秒',
@@ -55,7 +56,6 @@ export const jaJPTranslation: TranslationMap = {
     reload: '再読み込み',
     title: 'ページエラー',
     toast: 'ページでエラーが発生しました。更新して再試行してください',
-    unknown: '不明なエラーが発生しました',
   },
   maintenance: {
     checking: '確認中',
@@ -272,7 +272,7 @@ export const jaJPTranslation: TranslationMap = {
     createDrawingTokenFailed: '図面アクセス用トークンの作成に失敗しました',
     createTokenFailed: 'ダウンロードトークンの作成に失敗しました',
     documentFallback: '図面が表示されない場合は「開く」をタップしてください。完了後は「終了」をタップします。',
-    downloadFailedWithStatus: 'ダウンロードに失敗しました: {{status}}',
+    downloadFailed: 'ダウンロードに失敗しました',
     exit: '終了',
     filePreview: 'ファイルプレビュー',
     open: '開く',
@@ -923,7 +923,6 @@ export const jaJPTranslation: TranslationMap = {
     occtNotLoaded: 'OCCT WASM モジュールが読み込まれていません。ネットワーク接続を確認してページを更新してください。',
     unsupportedFormat: '未対応の形式：{{name}}',
     parseFail: 'モデルファイルを解析できません',
-    loadFail: '読み込み失敗：{{status}}',
   },
   uploadModal: {
     speedCalculating: '計算中',

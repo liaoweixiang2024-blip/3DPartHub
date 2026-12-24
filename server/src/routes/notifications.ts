@@ -120,7 +120,7 @@ router.get('/api/notifications', authMiddleware, async (req: AuthRequest, res: R
 router.put('/api/notifications/:id/read', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (!prisma) {
-      res.status(503).json({ detail: 'DB unavailable' });
+      res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
       return;
     }
     const result = await prisma.notification.updateMany({
@@ -201,7 +201,7 @@ router.delete('/api/notifications/batch', authMiddleware, async (req: AuthReques
 router.delete('/api/notifications/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (!prisma) {
-      res.status(503).json({ detail: 'DB unavailable' });
+      res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
       return;
     }
     const notification = await prisma.notification.findUnique({ where: { id: req.params.id as string } });

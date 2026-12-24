@@ -21,6 +21,7 @@ import ModelThumbnail from '../components/shared/ModelThumbnail';
 import { useToast } from '../components/shared/Toast';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { cacheModelDetailTitle } from '../lib/modelDetailTitleCache';
 import { toolbarMotion } from '../lib/motion';
 import { useFavoriteStore } from '../stores/useFavoriteStore';
@@ -414,7 +415,7 @@ function DesktopContent() {
         const result = await favoriteApi.batchDownload(modelIds, format);
         toast(t('favorites.batchDownloadSubmitted', { count: result.fileCount }), 'success');
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : t('favorites.downloadFailed');
+        const msg = getErrorMessage(err, t('favorites.downloadFailed'));
         toast(msg || t('favorites.downloadFailed'), 'error');
       } finally {
         setDownloading(false);
@@ -648,7 +649,7 @@ function MobileContent() {
         const result = await favoriteApi.batchDownload(modelIds, format);
         toast(t('favorites.batchDownloadSubmitted', { count: result.fileCount }), 'success');
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : t('favorites.downloadFailed');
+        const msg = getErrorMessage(err, t('favorites.downloadFailed'));
         toast(msg || t('favorites.downloadFailed'), 'error');
       } finally {
         setDownloading(false);

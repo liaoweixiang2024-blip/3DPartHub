@@ -6,6 +6,7 @@ import useSWR from 'swr';
 import type { CategoryItem } from '../../api/categories';
 import { categoriesApi } from '../../api/categories';
 import { modelApi } from '../../api/models';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { dialogPanelMotion } from '../../lib/motion';
 import Icon from '../shared/Icon';
 import SelectMenu from '../shared/SelectMenu';
@@ -91,7 +92,7 @@ export default function ImportModelsDialog({ onClose, onImported }: { onClose: (
       setCategoryByIndex(mapping);
       setStage('map');
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('modelAdminComp.analyzeFail'), 'error');
+      toast(getErrorMessage(err, t('modelAdminComp.analyzeFail')), 'error');
     } finally {
       setUploading(false);
     }
@@ -109,7 +110,7 @@ export default function ImportModelsDialog({ onClose, onImported }: { onClose: (
       setStage('result');
       if (resp.imported > 0) onImported();
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('modelAdminComp.importFail'), 'error');
+      toast(getErrorMessage(err, t('modelAdminComp.importFail')), 'error');
     } finally {
       setImporting(false);
     }

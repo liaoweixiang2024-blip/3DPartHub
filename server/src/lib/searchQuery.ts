@@ -8,6 +8,9 @@ export const MAX_MODEL_PAGE = 1000;
 const CONTROL_CHARS = /[\u0000-\u001F\u007F]/g;
 const WHITESPACE = /\s+/g;
 const MAX_SEARCH_ALIASES_PER_TERM = 48;
+// 多词搜索的别名合计上限：12 个词各自触顶能拼出近 5000 个条件的语句，数据库规划它要吃几十 MB 内存。
+// 正常的 12 词搜索（每词 5 个别名）合计 60 个，不受影响。
+const MAX_SEARCH_ALIASES_TOTAL = 64;
 
 const PIPE_SIZE_ALIAS_GROUPS = [
   ['1/8', '1／8', '1_8', '1分'],
@@ -80,6 +83,14 @@ export function getSearchTermAliases(term: string): string[] {
     const sortedGroup = [...group].sort((a, b) => b.length - a.length);
     for (const current of currentAliases) {
       for (const source of sortedGroup) {
+        if (source === 'x' || source === 'X') {
+          for (const replacement of group) {
+            if (replacement === source) continue;
+            const next = replaceMultiplyLetter(current, source, replacement);
+            if (next !== null) pushLimited(aliases, next);
+          }
+          continue;
+        }
         if (!current.includes(source)) continue;
         for (const replacement of group) {
           if (replacement === source) continue;
@@ -92,26 +103,41 @@ export function getSearchTermAliases(term: string): string[] {
   return Array.from(aliases).slice(0, MAX_SEARCH_ALIASES_PER_TERM);
 }
 
-export function modelTextSearchCondition(term: string): Record<string, unknown> {
-  const termAliases = getSearchTermAliases(term);
-  const textConditions = termAliases.flatMap((alias) => {
-    const contains = { contains: alias, mode: 'insensitive' as const };
-    return [
-      { name: contains },
-      { originalName: contains },
-      { description: contains },
-      { partNumber: contains },
-      { category: contains },
-      { dimensions: contains },
-      { format: contains },
-      { originalFormat: contains },
-      { drawings: { some: { name: contains } } },
-      { categoryRef: { is: { name: contains } } },
-      { group: { is: { name: contains } } },
-    ];
-  });
+// 字母 x/X 只在两侧都不挨着字母时才是乘号（独立成词，或紧邻数字如 10X20）：
+// 型号里的 X（JCX-1/8）不是乘号，按乘号展开会让一个词膨胀出二十种写法。
+function replaceMultiplyLetter(text: string, letter: string, replacement: string): string | null {
+  const pattern = new RegExp(`(^|[\\s\\d])${letter}(?=[\\s\\d]|$)`, 'g');
+  return pattern.test(text) ? text.replace(pattern, (_match, before: string) => before + replacement) : null;
+}
+
+const SEARCH_TEXT_COLUMNS = [
+  'name',
+  'originalName',
+  'description',
+  'partNumber',
+  'category',
+  'dimensions',
+  'format',
+  'originalFormat',
+] as const;
+
+export function modelTextSearchCondition(term: string, budget?: { left: number }): Record<string, unknown> {
+  const allAliases = getSearchTermAliases(term);
+  // 每个词至少保留原词：预算耗尽后，后面的词不再展开别名
+  const allowed = budget ? Math.max(1, Math.min(allAliases.length, budget.left)) : allAliases.length;
+  if (budget) budget.left -= allowed;
+  const termAliases = allAliases.slice(0, allowed);
+  const contains = (alias: string) => ({ contains: alias, mode: 'insensitive' as const });
+  const nameMatches = { OR: termAliases.map((alias) => ({ name: contains(alias) })) };
   return {
-    OR: textConditions,
+    OR: [
+      ...termAliases.flatMap((alias) => SEARCH_TEXT_COLUMNS.map((column) => ({ [column]: contains(alias) }))),
+      // 关联表每个只出现一次，别名并进关联条件。逐别名各写一次会让语句带出几十个连接，
+      // 数据库规划这类语句又慢又吃内存（实测单条峰值数百 MB），撞到容器内存上限会打断全部连接。
+      { drawings: { some: nameMatches } },
+      { categoryRef: { is: nameMatches } },
+      { group: { is: nameMatches } },
+    ],
   };
 }
 
@@ -119,5 +145,6 @@ export function modelTextSearchWhere(search: string): Record<string, unknown> | 
   const terms = getSearchTerms(search);
   if (!terms.length) return null;
   if (terms.length === 1) return modelTextSearchCondition(terms[0]);
-  return { AND: terms.map(modelTextSearchCondition) };
+  const budget = { left: MAX_SEARCH_ALIASES_TOTAL };
+  return { AND: terms.map((term) => modelTextSearchCondition(term, budget)) };
 }

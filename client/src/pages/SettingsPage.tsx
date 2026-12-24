@@ -117,6 +117,7 @@ import {
   type UploadPolicy,
 } from '../lib/businessConfig';
 import { copyText } from '../lib/clipboard';
+import { getErrorMessage, toDisplayableErrorText } from '../lib/errorNotifications';
 import { DEFAULT_PRIVACY_SECTIONS, DEFAULT_TERMS_SECTIONS, type LegalSection } from '../lib/legalContent';
 import {
   buildFooterCopyright,
@@ -4621,17 +4622,8 @@ function apiErrorLike(err: unknown): ApiErrorLike {
   return err && typeof err === 'object' ? (err as ApiErrorLike) : {};
 }
 
-function errorPayloadMessage(payload: unknown): string | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const data = payload as { message?: unknown; detail?: unknown };
-  if (typeof data.message === 'string' && data.message) return data.message;
-  if (typeof data.detail === 'string' && data.detail) return data.detail;
-  return null;
-}
-
 function errorMessage(err: unknown, fallback: string): string {
-  const error = apiErrorLike(err);
-  return errorPayloadMessage(error.response?.data) || (typeof error.message === 'string' ? error.message : fallback);
+  return getErrorMessage(err, fallback);
 }
 
 function errorJobId(err: unknown): string | null {
@@ -6497,7 +6489,7 @@ function Content() {
       if (result.ok) {
         toast(result.message || t('adminSettings.cleanedResidualDirs', { count: result.removed }), 'success');
       } else {
-        toast(result.message || t('adminSettings.someResidualCleanupFailed'), 'error');
+        toast(toDisplayableErrorText(result.message, t('adminSettings.someResidualCleanupFailed')), 'error');
       }
     } catch (err: unknown) {
       toast(errorMessage(err, t('adminSettings.cleanupResidualFailed')), 'error');

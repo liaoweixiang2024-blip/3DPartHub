@@ -20,6 +20,7 @@ import { useToast } from '../components/shared/Toast';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
 import { validateRegisterUsername } from '../lib/authValidation';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { getPublicSettingsSnapshot, useFeatureFlags } from '../lib/publicSettings';
 import { useAuthStore } from '../stores/useAuthStore';
 
@@ -87,12 +88,7 @@ function isValidPhone(value: unknown): boolean {
 }
 
 function profileErrorMessage(error: unknown, fallback: string): string {
-  const payload = (error as { response?: { data?: { detail?: unknown; message?: unknown } }; message?: unknown })
-    ?.response?.data;
-  if (typeof payload?.detail === 'string' && payload.detail) return payload.detail;
-  if (typeof payload?.message === 'string' && payload.message) return payload.message;
-  const message = (error as { message?: unknown })?.message;
-  return typeof message === 'string' && message ? message : fallback;
+  return getErrorMessage(error, fallback);
 }
 
 // 视觉规格统一走 AppSwitch（与设置页开关一致）
@@ -349,8 +345,7 @@ function EmailChangeDialog({
       else setNewSent(true);
       toast(t('profile.emailChangeDialog.codeSent'), 'success');
     } catch (err: unknown) {
-      const data = (err as { response?: { data?: { message?: string; detail?: string } } }).response?.data;
-      setError(data?.message || data?.detail || t('profile.emailChangeDialog.codeSendFailed'));
+      setError(getErrorMessage(err, t('profile.emailChangeDialog.codeSendFailed')));
     } finally {
       setLoading(false);
     }
@@ -381,8 +376,7 @@ function EmailChangeDialog({
         window.location.replace('/login');
       }, 1200);
     } catch (err: unknown) {
-      const data = (err as { response?: { data?: { message?: string; detail?: string } } }).response?.data;
-      setError(data?.message || data?.detail || t('profile.emailChangeDialog.failed'));
+      setError(getErrorMessage(err, t('profile.emailChangeDialog.failed')));
     } finally {
       setLoading(false);
     }

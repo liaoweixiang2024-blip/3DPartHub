@@ -64,6 +64,7 @@ import { useInquiryCart } from '../hooks/useInquiryCart';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
 import { getBusinessConfig } from '../lib/businessConfig';
 import { copyText } from '../lib/clipboard';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { getKitListTitle } from '../lib/kitList';
 import { useFeatureFlags, usePublicSettings } from '../lib/publicSettings';
 import { compareOptionValues } from '../lib/selectionSort';
@@ -1727,11 +1728,10 @@ export default function SelectionPage() {
       if (import.meta.env.DEV) {
         console.error('[Share] Single product error:', err instanceof Error ? err.message : String(err));
       }
-      const resp = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-      const data = typeof resp === 'object' && resp !== null ? (resp as Record<string, unknown>).data : undefined;
-      const apiMsg = typeof data === 'object' && data !== null ? (data as Record<string, unknown>).message : undefined;
-      const errMsg = err instanceof Error ? err.message : t('selectionPage.unknownError');
-      toast(t('selectionPage.share.failed', { message: apiMsg || errMsg }), 'error');
+      toast(
+        t('selectionPage.share.failed', { message: getErrorMessage(err, t('selectionPage.unknownError')) }),
+        'error',
+      );
     } finally {
       setSharingProductId(null);
     }
@@ -1781,12 +1781,10 @@ export default function SelectionPage() {
       // 预创建（autoCreated）是后台任务：失败静默即可（结果卡跳工单有模型页/选型首页
       // 回退），绝不能把「产品数量不能超过 500」这类快照限制弹给没在分享的用户
       if (!autoCreated) {
-        const resp = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-        const data = typeof resp === 'object' && resp !== null ? (resp as Record<string, unknown>).data : undefined;
-        const apiMsg =
-          typeof data === 'object' && data !== null ? (data as Record<string, unknown>).message : undefined;
-        const errMsg = err instanceof Error ? err.message : t('selectionPage.unknownError');
-        toast(t('selectionPage.share.failed', { message: apiMsg || errMsg }), 'error');
+        toast(
+          t('selectionPage.share.failed', { message: getErrorMessage(err, t('selectionPage.unknownError')) }),
+          'error',
+        );
       }
       return null;
     } finally {

@@ -19,6 +19,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useImeSafeSearchInput } from '../hooks/useImeSafeSearchInput';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
 import { copyText } from '../lib/clipboard';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { toolbarMotion } from '../lib/motion';
 
 function getShareUrl(share: ShareLink) {
@@ -281,15 +282,7 @@ export default function MySharesPage() {
       mutate();
       toast(t('myShares.deleted'), 'success');
     } catch (err: unknown) {
-      const detail = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-      const data = typeof detail === 'object' && detail !== null ? (detail as Record<string, unknown>).data : undefined;
-      const msg =
-        typeof data === 'object' && data !== null
-          ? ((data as Record<string, unknown>).message as string) ||
-            ((data as Record<string, unknown>).detail as string) ||
-            t('myShares.deleteFailed')
-          : t('myShares.deleteFailed');
-      toast(msg, 'error');
+      toast(getErrorMessage(err, t('myShares.deleteFailed')), 'error');
     }
   }
 
@@ -328,15 +321,7 @@ export default function MySharesPage() {
       mutate();
       toast(t('myShares.batchDeleted', { count: ids.length }), 'success');
     } catch (err: unknown) {
-      const detail = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-      const data = typeof detail === 'object' && detail !== null ? (detail as Record<string, unknown>).data : undefined;
-      const msg =
-        typeof data === 'object' && data !== null
-          ? ((data as Record<string, unknown>).message as string) ||
-            ((data as Record<string, unknown>).detail as string) ||
-            t('myShares.batchDeleteFailed')
-          : t('myShares.batchDeleteFailed');
-      toast(msg, 'error');
+      toast(getErrorMessage(err, t('myShares.batchDeleteFailed')), 'error');
     }
   }
 

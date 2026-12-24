@@ -167,12 +167,12 @@ export function createModelListRouter({ prisma, drawingDownloadUrl }: ModelListC
         return;
       } catch (err) {
         logger.error({ err }, '[models/list] Failed to list models');
-        res.status(500).json({ detail: 'Failed to list models' });
+        res.status(500).json({ detail: '模型列表加载失败，请稍后重试' });
         return;
       }
     }
 
-    res.status(503).json({ detail: 'Database not available' });
+    res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
   });
 
   return router;

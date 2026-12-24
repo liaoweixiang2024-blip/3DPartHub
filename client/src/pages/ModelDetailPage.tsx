@@ -46,6 +46,7 @@ import { useToast } from '../components/shared/Toast';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useModel } from '../hooks/useModels';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { cacheModelDetailTitle, getCachedModelDetailTitle } from '../lib/modelDetailTitleCache';
 import { getModelReturnPath, normalizeModelReturnPath } from '../lib/modelReturnPath';
 import {
@@ -601,7 +602,7 @@ export default function ModelDetailPage() {
       <div className="flex flex-col items-center justify-center h-dvh bg-surface gap-4">
         <Icon name="error" size={64} className="text-error" />
         <h1 className="text-2xl font-headline font-bold text-on-surface">{t('modelDetail.loadFailed')}</h1>
-        <p className="text-sm text-on-surface-variant">{error?.message || t('modelDetail.retryLater')}</p>
+        <p className="text-sm text-on-surface-variant">{getErrorMessage(error, t('modelDetail.retryLater'))}</p>
         <button onClick={handleBack} className="text-primary hover:underline">
           {t('modelDetail.back')}
         </button>

@@ -10,6 +10,7 @@ import { categoriesApi, type CategoryItem } from '../../api/categories';
 import client from '../../api/client';
 import { useMediaQuery } from '../../layouts/hooks/useMediaQuery';
 import { getBusinessConfig } from '../../lib/businessConfig';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { bottomSheetMotion, dialogPanelMotion } from '../../lib/motion';
 import {
   collectFilesWithPathFromDataTransfer,
@@ -423,7 +424,7 @@ export default function UploadModal({ open, onClose, onConverted }: UploadModalP
         setResult(uploadRes);
         onConverted?.(res);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : t('uploadModal.uploadFailed');
+        const message = getErrorMessage(err, t('uploadModal.uploadFailed'));
         if (isCurrentUploadRun(runId)) setError(message);
       } finally {
         finishUploadRun(runId);
@@ -779,7 +780,7 @@ export default function UploadModal({ open, onClose, onConverted }: UploadModalP
         onConverted?.();
         return true;
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : t('uploadModal.archiveUploadFailed');
+        const message = getErrorMessage(err, t('uploadModal.archiveUploadFailed'));
         if (isCurrentUploadRun(runId)) setError(message);
         return false;
       } finally {
@@ -1028,7 +1029,7 @@ export default function UploadModal({ open, onClose, onConverted }: UploadModalP
             if (looseFiles) groups.push(looseFiles);
             setPendingFolderGroups((prev) => [...prev, ...groups]);
           } catch (err) {
-            setError(err instanceof Error ? err.message : t('uploadModal.folderUploadFailed'));
+            setError(getErrorMessage(err, t('uploadModal.folderUploadFailed')));
           } finally {
             setExpandingFolders(false);
           }

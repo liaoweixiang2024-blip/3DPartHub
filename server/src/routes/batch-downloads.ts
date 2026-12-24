@@ -104,7 +104,7 @@ async function lookupHistoryArchiveEntries(
   userId: string,
   invisible: Set<string>,
 ): Promise<ArchiveLookup> {
-  if (!prisma) return { ok: false, status: 503, detail: 'DB unavailable' };
+  if (!prisma) return { ok: false, status: 503, detail: '数据库暂不可用，请稍后重试' };
 
   const validation = await validateBatchSize(ids, '记录');
   if (validation) return validation;
@@ -168,7 +168,7 @@ async function lookupFavoriteArchiveEntries(
   invisible: Set<string>,
   format = 'original',
 ): Promise<ArchiveLookup> {
-  if (!prisma) return { ok: false, status: 503, detail: 'DB unavailable' };
+  if (!prisma) return { ok: false, status: 503, detail: '数据库暂不可用，请稍后重试' };
 
   const validation = await validateBatchSize(ids, '模型');
   if (validation) return validation;

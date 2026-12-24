@@ -5,6 +5,7 @@ import {
   probeRangeDownloadSupport,
 } from '../lib/browserDownload';
 import { i18n } from '../i18n';
+import { httpErrorMessage } from '../lib/errorNotifications';
 import { BACKUP_CHUNK_SIZE_BYTES, BACKUP_DIRECT_UPLOAD_THRESHOLD_BYTES } from '../lib/uploadLimits';
 import { getAccessToken } from '../stores';
 import client from './client';
@@ -1110,12 +1111,7 @@ async function directSaveAsRecordJob(file: File, onUploadProgress?: (percent: nu
           reject(new Error(i18n.t('adminSettings.apiParseResponseFailed')));
         }
       } else {
-        try {
-          const err = JSON.parse(xhr.responseText);
-          reject(new Error(err.detail || err.message || i18n.t('adminSettings.saveFailed')));
-        } catch {
-          reject(new Error(i18n.t('adminSettings.apiSaveFailedStatus', { status: xhr.status })));
-        }
+        reject(new Error(httpErrorMessage(xhr.status, xhr.responseText, i18n.t('adminSettings.saveFailed'))));
       }
     };
     xhr.onerror = () => reject(new Error(i18n.t('adminSettings.apiNetworkError')));
@@ -1463,12 +1459,7 @@ function directUpload(file: File, onProgress?: (percent: number) => void): Promi
       } else if (xhr.status === 401) {
         reject(new Error(i18n.t('adminSettings.apiAuthExpired')));
       } else {
-        try {
-          const err = JSON.parse(xhr.responseText);
-          reject(new Error(err.detail || err.message || i18n.t('adminSettings.apiImportFailed')));
-        } catch {
-          reject(new Error(i18n.t('adminSettings.apiImportFailedStatus', { status: xhr.status })));
-        }
+        reject(new Error(httpErrorMessage(xhr.status, xhr.responseText, i18n.t('adminSettings.apiImportFailed'))));
       }
     };
 

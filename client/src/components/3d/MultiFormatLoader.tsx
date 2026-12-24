@@ -10,6 +10,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import Icon from '../../components/shared/Icon';
 import { i18n } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import {
   get3DMaterialConfig,
   getEdgeStyleConfig,
@@ -626,7 +627,7 @@ function CadModel({
         }
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message || t('viewer.errors.modelLoadFailed'));
+        if (!cancelled) setError(getErrorMessage(err, t('viewer.errors.modelLoadFailed')));
       });
     return () => {
       cancelled = true;

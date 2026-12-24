@@ -1128,7 +1128,6 @@ export const koKRAdminTranslation: TranslationMap = {
     apiChunkUploadFailedGeneric: '청크 업로드 실패',
     apiGetDownloadTokenFailed: '다운로드 토큰 가져오기 실패',
     apiImportFailed: '가져오기 실패',
-    apiImportFailedStatus: '가져오기 실패({{status}})',
     apiImportPollLost:
       '가져오기 저장은 여전히 백그라운드에서 실행 중이지만 진행률 API에 일시적으로 연결할 수 없습니다. 나중에 페이지를 새로고침해 결과를 확인하세요',
     apiImportResponseInvalid: '가져오기 응답이 비정상입니다',
@@ -1147,7 +1146,6 @@ export const koKRAdminTranslation: TranslationMap = {
       '복원은 여전히 백그라운드에서 실행 중이지만 진행률 API에 일시적으로 연결할 수 없습니다. 나중에 페이지를 새로고침해 결과를 확인하세요',
     apiRestoreStillWaiting: '백그라운드에서 복원 중이거나 서비스가 재연결 중입니다. 작업이 계속 대기합니다...',
     apiSaveBackupFailed: '백업 저장 실패',
-    apiSaveFailedStatus: '저장 실패({{status}})',
     apiStartBackupFailed: '백업 시작 실패',
     apiStartRestoreFailed: '복원 시작 실패',
     apiStartSaveJobFailed: '저장 작업 시작 실패',

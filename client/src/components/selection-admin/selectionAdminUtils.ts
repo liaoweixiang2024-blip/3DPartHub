@@ -1,5 +1,6 @@
 import type { ColumnDef, SelectionProduct } from '../../api/selections';
 import type { UploadPolicy } from '../../lib/businessConfig';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { i18n } from '../../i18n';
 
 export const PRODUCT_IMPORT_BASE_HEADERS = ['名称', '型号编号'];
@@ -12,9 +13,7 @@ export type SelectionImportPolicy = Pick<
 >;
 
 export function getApiErrorMessage(err: unknown, fallback: string) {
-  const error = err as { response?: { data?: { detail?: string; message?: string } }; message?: string };
-  const data = error.response?.data;
-  return data?.detail || data?.message || error.message || fallback;
+  return getErrorMessage(err, fallback);
 }
 
 export function normalizeImportCell(value: unknown): string {

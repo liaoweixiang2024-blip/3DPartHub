@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { authApi } from '../../api/auth';
+import { getErrorMessage } from '../../lib/errorNotifications';
 import { useAuthStore } from '../../stores/useAuthStore';
 import DialogOverlay from './DialogOverlay';
 import { AppFormLabel, AppTextInput } from './FormControls';
@@ -51,15 +52,7 @@ export default function ForceChangePassword() {
       setConfirmPassword('');
       toast(t('forcePassword.toasts.success'), 'success');
     } catch (err: unknown) {
-      const resp = typeof err === 'object' && err !== null ? (err as Record<string, unknown>).response : undefined;
-      const data = typeof resp === 'object' && resp !== null ? (resp as Record<string, unknown>).data : undefined;
-      const msg =
-        typeof data === 'object' && data !== null
-          ? ((data as Record<string, unknown>).message as string) ||
-            ((data as Record<string, unknown>).detail as string) ||
-            t('forcePassword.errors.failed')
-          : t('forcePassword.errors.failed');
-      setError(msg);
+      setError(getErrorMessage(err, t('forcePassword.errors.failed')));
     } finally {
       setLoading(false);
     }

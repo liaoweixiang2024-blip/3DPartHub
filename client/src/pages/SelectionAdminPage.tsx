@@ -90,6 +90,7 @@ import { useImeSafeSearchInput } from '../hooks/useImeSafeSearchInput';
 import { useVisibleItems } from '../hooks/useVisibleItems';
 import { openDocumentUrl } from '../lib/browserDownload';
 import { getBusinessConfig } from '../lib/businessConfig';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { parseKitComponentLines } from '../lib/kitImport';
 import { KIT_LIST_TITLE_OPTION_KEY } from '../lib/kitList';
 import { smartSortOptions } from '../lib/selectionSort';
@@ -1287,7 +1288,7 @@ function Content() {
       setKitImportText(lines.join('\n'));
       toast(t('selectionAdmin.fileParsedToast', { name: file.name }), 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('selectionAdmin.kitParseFailed'), 'error');
+      toast(getErrorMessage(err, t('selectionAdmin.kitParseFailed')), 'error');
     }
   }
 
@@ -1393,7 +1394,7 @@ function Content() {
         if (errors.length > 0) setBatchErrors(errors);
         setBatchParsed(parsed);
       } catch (err) {
-        setBatchErrors([err instanceof Error ? err.message : t('selectionAdmin.kitParseFailed')]);
+        setBatchErrors([getErrorMessage(err, t('selectionAdmin.kitParseFailed'))]);
       }
     })();
   }

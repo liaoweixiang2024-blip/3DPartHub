@@ -292,7 +292,7 @@ router.post(
 router.get('/api/model-groups/:id', authMiddleware, requireRole('ADMIN'), async (req: AuthRequest, res: Response) => {
   const db = prisma;
   if (!db) {
-    res.status(404).json({ detail: 'Not found' });
+    res.status(404).json({ detail: '资源不存在' });
     return;
   }
   const groupId = routeParam(req.params.id);

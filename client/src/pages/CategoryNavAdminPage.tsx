@@ -19,6 +19,7 @@ import {
   type CategoryNavSection,
 } from '../lib/categoryNav';
 import { GROUP_DEFAULT_ICON_KEYS, NAV_ICON_COMPONENTS } from '../lib/categoryNavIcons';
+import { getErrorMessage } from '../lib/errorNotifications';
 import { refreshSiteConfig } from '../lib/publicSettings';
 
 /**
@@ -232,7 +233,7 @@ export default function CategoryNavAdminPage() {
         patchItem(target.nodeId, target.itemIndex, { imageUrl: url });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('categoryNav.admin.uploadFailed'));
+      setError(getErrorMessage(err, t('categoryNav.admin.uploadFailed')));
     } finally {
       setUploadingKey(null);
     }
@@ -263,7 +264,7 @@ export default function CategoryNavAdminPage() {
       // 让已打开的 /category-nav 等页面约 1 秒内跟随更新，不再等缓存过期
       void refreshSiteConfig();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('categoryNav.admin.saveFailed'));
+      setError(getErrorMessage(err, t('categoryNav.admin.saveFailed')));
     } finally {
       setSaving(false);
     }

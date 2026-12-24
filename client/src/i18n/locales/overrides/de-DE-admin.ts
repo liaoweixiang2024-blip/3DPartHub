@@ -1178,7 +1178,6 @@ export const deDEAdminTranslation: TranslationMap = {
     apiChunkUploadFailedGeneric: 'Chunk-Upload fehlgeschlagen',
     apiGetDownloadTokenFailed: 'Download-Token konnte nicht abgerufen werden',
     apiImportFailed: 'Import fehlgeschlagen',
-    apiImportFailedStatus: 'Import fehlgeschlagen ({{status}})',
     apiImportPollLost:
       'Der Import läuft noch im Hintergrund, aber die Fortschritts-API ist vorübergehend nicht erreichbar; bitte später die Seite aktualisieren',
     apiImportResponseInvalid: 'Ungültige Import-Antwort',
@@ -1199,7 +1198,6 @@ export const deDEAdminTranslation: TranslationMap = {
     apiRestoreStillWaiting:
       'Im Hintergrund wird wiederhergestellt oder der Dienst verbindet sich neu; es wird weiter gewartet...',
     apiSaveBackupFailed: 'Backup speichern fehlgeschlagen',
-    apiSaveFailedStatus: 'Speichern fehlgeschlagen ({{status}})',
     apiStartBackupFailed: 'Backup starten fehlgeschlagen',
     apiStartRestoreFailed: 'Wiederherstellung starten fehlgeschlagen',
     apiStartSaveJobFailed: 'Speicherauftrag starten fehlgeschlagen',

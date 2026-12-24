@@ -35,6 +35,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useImeSafeSearchInput } from '../hooks/useImeSafeSearchInput';
 import { useVisibleItems } from '../hooks/useVisibleItems';
 import { useMediaQuery } from '../layouts/hooks/useMediaQuery';
+import { getErrorMessage } from '../lib/errorNotifications';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -1756,7 +1757,7 @@ function DesktopContent() {
       );
       toast(t('modelAdminPage.exportedToast', { count: ids.length }), 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : t('modelAdminPage.exportFailed'), 'error');
+      toast(getErrorMessage(err, t('modelAdminPage.exportFailed')), 'error');
     } finally {
       setExportingSelection(false);
     }

@@ -175,7 +175,7 @@ async function lookupDownloadArchiveEntries(
   userId: string,
   invisible: Set<string>,
 ): Promise<DownloadArchiveLookup> {
-  if (!prisma) return { ok: false, status: 503, detail: 'DB unavailable' };
+  if (!prisma) return { ok: false, status: 503, detail: '数据库暂不可用，请稍后重试' };
 
   const uniqueIds = uniqueDownloadIds(ids);
   if (uniqueIds.length === 0) {
@@ -312,7 +312,7 @@ router.get('/api/downloads', authMiddleware, async (req: Request, res: Response)
 router.get('/api/admin/downloads/stats', authMiddleware, async (req: AuthRequest, res: Response) => {
   if (!adminOnly(req, res)) return;
   if (!prisma) {
-    res.status(503).json({ detail: 'DB unavailable' });
+    res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
     return;
   }
 
@@ -508,7 +508,7 @@ router.get('/api/admin/downloads/stats', authMiddleware, async (req: AuthRequest
 router.get('/api/admin/downloads/records', authMiddleware, async (req: AuthRequest, res: Response) => {
   if (!adminOnly(req, res)) return;
   if (!prisma) {
-    res.status(503).json({ detail: 'DB unavailable' });
+    res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
     return;
   }
 
@@ -802,7 +802,7 @@ router.post(
 router.post('/api/downloads/batch-delete', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (!prisma) {
-      res.status(503).json({ detail: 'DB unavailable' });
+      res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
       return;
     }
     const { ids } = req.body as { ids: string[] };
@@ -827,7 +827,7 @@ router.post('/api/downloads/batch-delete', authMiddleware, async (req: AuthReque
 router.delete('/api/downloads/clear', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (!prisma) {
-      res.status(503).json({ detail: 'DB unavailable' });
+      res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
       return;
     }
     const result = await prisma.download.deleteMany({
@@ -843,7 +843,7 @@ router.delete('/api/downloads/clear', authMiddleware, async (req: AuthRequest, r
 router.delete('/api/downloads/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (!prisma) {
-      res.status(503).json({ detail: 'DB unavailable' });
+      res.status(503).json({ detail: '数据库暂不可用，请稍后重试' });
       return;
     }
     const downloadId = optionalString(req.params.id, { maxLength: 128 });

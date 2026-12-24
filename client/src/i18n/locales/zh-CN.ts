@@ -43,6 +43,7 @@ export const zhCN: { translation: TranslationMap } = {
       rateLimit: '请求过于频繁，请稍后再试',
       rateLimitBase: '请求过于频繁',
       rateLimitWithWait: '{{message}}，请 {{time}}后再试',
+      requestTimeout: '请求超时，请稍后重试',
       resourceNotFound: '请求的资源不存在',
       retryMinutes: '{{count}} 分钟',
       retrySeconds: '{{count}} 秒',
@@ -57,7 +58,6 @@ export const zhCN: { translation: TranslationMap } = {
       reload: '重新加载',
       title: '页面出现错误',
       toast: '页面出现错误，请刷新后重试',
-      unknown: '发生了未知错误',
       outdatedTitle: '浏览器版本过低',
       outdatedDescription:
         '当前浏览器内核版本过旧，无法加载页面功能。请将浏览器升级到最新版本（Chrome / Edge 111 及以上，iOS 16.4 及以上或新版 Safari）后重新访问。',
@@ -2027,7 +2027,7 @@ export const zhCN: { translation: TranslationMap } = {
       createTokenFailed: '创建下载令牌失败',
       documentFallback: '如果图纸没有显示，点右上角“打开”；完成后点左上角“退出”。',
       directDownload: '直接下载',
-      downloadFailedWithStatus: '下载失败: {{status}}',
+      downloadFailed: '下载失败',
       exit: '退出',
       filePreview: '文件预览',
       fileReady: '文件已就绪',
@@ -2729,7 +2729,6 @@ export const zhCN: { translation: TranslationMap } = {
       occtNotLoaded: 'OCCT WASM 模块未加载。请检查网络连接后刷新页面重试。',
       unsupportedFormat: '不支持的格式: {{name}}',
       parseFail: '无法解析模型文件',
-      loadFail: '加载失败: {{status}}',
     },
     uploadModal: {
       speedCalculating: '计算中',

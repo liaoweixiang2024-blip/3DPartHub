@@ -43,6 +43,7 @@ export const enUS: { translation: TranslationMap } = {
       rateLimit: 'Too many requests. Please try again later',
       rateLimitBase: 'Too many requests',
       rateLimitWithWait: '{{message}}. Please try again after {{time}}',
+      requestTimeout: 'The request timed out. Please try again later',
       resourceNotFound: 'The requested resource does not exist',
       retryMinutes: '{{count}} min',
       retrySeconds: '{{count}} sec',
@@ -57,7 +58,6 @@ export const enUS: { translation: TranslationMap } = {
       reload: 'Reload',
       title: 'Page error',
       toast: 'Page error. Please refresh and try again',
-      unknown: 'An unknown error occurred',
       outdatedTitle: 'Browser out of date',
       outdatedDescription:
         'Your browser engine is too old to load this site. Please update to the latest browser (Chrome / Edge 111+, iOS 16.4+, or a recent Safari) and visit again.',
@@ -2042,7 +2042,7 @@ export const enUS: { translation: TranslationMap } = {
       createTokenFailed: 'Failed to create download token',
       documentFallback: 'If the drawing does not appear, tap “Open”; when finished, tap “Exit”.',
       directDownload: 'Direct download',
-      downloadFailedWithStatus: 'Download failed: {{status}}',
+      downloadFailed: 'Download failed',
       exit: 'Exit',
       filePreview: 'File preview',
       fileReady: 'File ready',
@@ -2757,7 +2757,6 @@ export const enUS: { translation: TranslationMap } = {
       occtNotLoaded: 'The OCCT WASM module is not loaded. Check your network connection and refresh the page.',
       unsupportedFormat: 'Unsupported format: {{name}}',
       parseFail: 'Failed to parse the model file',
-      loadFail: 'Load failed: {{status}}',
     },
     uploadModal: {
       speedCalculating: 'Calculating',
