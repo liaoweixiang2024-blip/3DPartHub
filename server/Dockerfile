@@ -8,6 +8,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# The runtime stage copies /app/static from here. A clean checkout has no tracked
+# file under server/static (git keeps no empty directory), and the copy fails
+# outright when the directory is missing.
+RUN mkdir -p /app/static
+
 COPY . .
 
 # The OCCT STEP importer loads this wasm file relative to occt-import-js.node.cjs
@@ -55,6 +60,7 @@ RUN mkdir -p \
     uploads/.metadata \
     uploads/chunks \
     uploads/batch \
+    default-static \
     static/models \
     static/thumbnails \
     static/originals \
