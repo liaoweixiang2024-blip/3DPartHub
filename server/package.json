@@ -51,7 +51,7 @@
     "node-unrar-js": "^2.0.2",
     "nodemailer": "^10.1.7",
     "occt-import-js": "^0.0.23",
-    "pino": "^10.3.1",
+    "pino": "^10.4.0",
     "prisma": "^5.22.0",
     "svg-captcha": "^1.4.0"
   },
