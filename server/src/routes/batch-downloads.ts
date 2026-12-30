@@ -11,7 +11,13 @@ import { batchZipFileName } from '../lib/zipDownloadName.js';
 import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
 import { shouldAttachExternalGltfBin, shouldDownloadOriginalBatchFormat } from '../services/batchArchive.js';
 import { getInvisibleCategoryIds } from '../services/categoryAccess.js';
-import { DailyDownloadLimitError, recordModelDownload } from '../services/modelDownloadRecorder.js';
+import {
+  DailyDownloadLimitError,
+  distinctModelDownloadsToday,
+  downloadQuotaKey,
+  recordModelDownload,
+  startOfLocalDay,
+} from '../services/modelDownloadRecorder.js';
 import { resolveDbModelDownloadTarget } from '../services/modelDownloadTarget.js';
 import { findOriginalModelPath } from '../services/modelFiles.js';
 import { MODEL_STATUS } from '../services/modelStatus.js';
@@ -249,23 +255,15 @@ async function recordArchiveDownloads(req: AuthRequest, res: Response, fileEntri
 
   if (dailyLimit > 0 && recordable.length > 0) {
     // 先整体预检：逐条记账遇到限额才 429 的话，前面已入账的模型消耗了额度而 zip 没有
-    // 交付。今天已有行数（历史去重=不同模型数）+ 批内真正新增的模型数若超限，整单拒绝。
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const existingPairs = await prisma.download.findMany({
-      where: {
-        userId,
-        OR: recordable.map((e) => ({ modelId: e.record!.modelId, format: e.record!.format })),
-      },
-      select: { modelId: true, format: true },
-    });
-    const existingKeys = new Set(existingPairs.map((p) => `${p.modelId}:${p.format}`));
-    const batchKeys = new Set(recordable.map((e) => `${e.record!.modelId}:${e.record!.format}`));
+    // 交付。今天的额度占用（事件流水里的不同模型数，用户删历史记录影响不到）+ 批内
+    // 今天还没下过的模型数若超限，整单拒绝。
+    const todayDownloads = await distinctModelDownloadsToday(prisma, userId, startOfLocalDay());
+    const batchKeys = new Set(recordable.map((e) => downloadQuotaKey(e.record!.modelId, e.record!.format)));
     let newCount = 0;
     for (const key of batchKeys) {
-      if (!existingKeys.has(key)) newCount += 1;
+      if (!todayDownloads.has(key)) newCount += 1;
     }
-    const todayCount = await prisma.download.count({ where: { userId, createdAt: { gte: today } } });
+    const todayCount = todayDownloads.size;
     if (todayCount + newCount > dailyLimit) {
       res.status(429).json({
         detail: `今日下载额度不足：本次新增 ${newCount} 个模型，今日剩余额度 ${Math.max(0, dailyLimit - todayCount)} 个`,

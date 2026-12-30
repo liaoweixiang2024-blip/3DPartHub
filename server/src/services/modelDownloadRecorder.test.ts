@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DailyDownloadLimitError,
+  distinctModelDownloadsToday,
+  downloadQuotaKey,
   recordModelDownload,
   recordQueuedModelDownloads,
   shouldRecordDownloadSynchronously,
@@ -12,21 +14,24 @@ function createPrismaMock(existingDownloadCount = 0) {
   const calls: string[] = [];
   const eventCreateArgs: Array<Record<string, unknown>>[] = [];
   const eventCreateManyArgs: Array<{ data: Array<Record<string, unknown>> }> = [];
+  const groupByArgs: Array<Record<string, unknown>> = [];
   const tx = {
     $queryRaw: async () => {
       calls.push('lock');
     },
+    // 历史表可被用户随意删除：mock 里不提供任何读历史的入口，额度只能来自事件流水
     download: {
-      count: async () => {
-        calls.push('count');
-        return existingDownloadCount;
-      },
       upsert: async () => {
         // 下载历史去重：同用户+模型+格式只留一行（mock 与生产同款调用序列）
         calls.push('download.upsert');
       },
     },
     downloadEvent: {
+      groupBy: async (args: Record<string, unknown>) => {
+        calls.push('downloadEvent.groupBy');
+        groupByArgs.push(args);
+        return Array.from({ length: existingDownloadCount }, (_, index) => ({ modelId: `m${index}`, format: 'glb' }));
+      },
       create: async (args: { data: Record<string, unknown> }) => {
         calls.push('downloadEvent.create');
         eventCreateArgs.push([args.data]);
@@ -46,6 +51,7 @@ function createPrismaMock(existingDownloadCount = 0) {
     calls,
     eventCreateArgs,
     eventCreateManyArgs,
+    groupByArgs,
     prisma: {
       $transaction: async (fn: (txArg: typeof tx) => Promise<void>) => {
         calls.push('transaction');
@@ -93,7 +99,7 @@ test('records authenticated downloads inside a transaction', async () => {
   assert.deepEqual(calls, [
     'transaction',
     'lock',
-    'count',
+    'downloadEvent.groupBy',
     'download.upsert',
     'downloadEvent.create',
     'tx.model.update',
@@ -151,8 +157,8 @@ test('still records authenticated download when noRecord is true and daily limit
     noRecord: true,
   });
 
-  // 历史行仍要写（限额计数依赖），但事件流水不写（noRecord=内部重下，不打统计）
-  assert.deepEqual(calls, ['transaction', 'lock', 'count', 'download.upsert', 'tx.model.update']);
+  // 历史行仍要写（「我的下载」列表与 noRecord 判定依赖它），事件流水不写（noRecord=内部重下，不打统计）
+  assert.deepEqual(calls, ['transaction', 'lock', 'downloadEvent.groupBy', 'download.upsert', 'tx.model.update']);
   assert.equal(eventCreateArgs.length, 0);
 });
 
@@ -253,5 +259,52 @@ test('throws when daily download limit is reached', async () => {
       }),
     DailyDownloadLimitError,
   );
-  assert.deepEqual(calls, ['transaction', 'lock', 'count']);
+  assert.deepEqual(calls, ['transaction', 'lock', 'downloadEvent.groupBy']);
+});
+
+test('daily quota counts distinct models from the event ledger, not from deletable history', async () => {
+  const since = new Date('2026-12-30T00:00:00+08:00');
+  const groups: Array<{ modelId: string; format: string }> = [];
+  const seen: Array<{ by: string[]; where: unknown }> = [];
+  const prisma = {
+    downloadEvent: {
+      groupBy: async (args: { by: string[]; where: unknown }) => {
+        seen.push(args);
+        return groups;
+      },
+    },
+  } as unknown as Parameters<typeof distinctModelDownloadsToday>[0];
+
+  // 同一模型同一天下两次只算一个；同一模型的不同格式各算一个
+  groups.push({ modelId: 'm1', format: 'glb' }, { modelId: 'm1', format: 'step' });
+  assert.deepEqual(
+    [...(await distinctModelDownloadsToday(prisma, 'u1', since))],
+    [downloadQuotaKey('m1', 'glb'), downloadQuotaKey('m1', 'step')],
+  );
+  // 只看该用户当天、经下载管线写入的事件；分享访客与管理员整库打包不占个人额度
+  assert.deepEqual(seen[0]?.by, ['modelId', 'format']);
+  assert.deepEqual(seen[0]?.where, {
+    userId: 'u1',
+    source: { notIn: ['share', 'batch'] },
+    createdAt: { gte: since },
+  });
+});
+
+test('clearing the download history does not give the quota back', async () => {
+  // 今天已经下满 5 个不同模型（事件流水里都有），随后把「我的下载」清空——
+  // 历史表是空的，但额度必须仍然用尽
+  const { prisma, calls } = createPrismaMock(5);
+  await assert.rejects(
+    () =>
+      recordModelDownload(prisma, {
+        userId: 'u1',
+        modelId: 'brand-new-model',
+        format: 'glb',
+        fileSize: 100,
+        dailyLimit: 5,
+        noRecord: false,
+      }),
+    DailyDownloadLimitError,
+  );
+  assert.deepEqual(calls, ['transaction', 'lock', 'downloadEvent.groupBy']);
 });

@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   createWriteStream,
   writeFileSync,
-  readFileSync,
   statSync,
 } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
@@ -17,13 +20,13 @@ import type {
   ProductWallImage as ProductWallImageRow,
 } from '@prisma/client';
 import AdmZip from 'adm-zip';
-import { Image, createCanvas, loadImage } from 'canvas';
-import { Response, type NextFunction } from 'express';
+import { createCanvas, loadImage } from 'canvas';
+import { Request, type RequestHandler, Response, type NextFunction } from 'express';
 import multer from 'multer';
 import { createExtractorFromData } from 'node-unrar-js';
 import { getBusinessConfig } from '../../lib/businessConfig.js';
 import { config } from '../../lib/config.js';
-import { badRequest } from '../../lib/http.js';
+import { badRequest, httpError } from '../../lib/http.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { fetchRemoteImageGuarded, isRemoteImageHostBlockedError } from '../../lib/remoteImageFetch.js';
@@ -557,19 +560,95 @@ export function queueProductWallPreviewBackfill(rows: ProductWallImageRow[]) {
 // ── Upload policy ───────────────────────────────────────────
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml']);
+/** Content-Length 粗筛的余量：multipart 报文头与表单字段最多允许占这么多 */
+const UPLOAD_REQUEST_OVERHEAD_BYTES = 1024 * 1024;
+const POLICY_MULTER_CACHE_MAX = 8;
 
-export const imageUpload = multer({
-  defParamCharset: 'utf-8',
-  dest: PRODUCT_WALL_DIR,
-  limits: { fileSize: 200 * 1024 * 1024, files: MULTER_MAX_IMAGE_FILES },
-  fileFilter(_req, file, cb) {
-    if (ALLOWED_IMAGE_MIMES.has(normalizeMimeType(file.mimetype)) || isZipUpload(file) || isRarUpload(file)) {
-      cb(null, true);
-    } else {
-      cb(new Error(`不支持的图片或压缩包格式: ${file.mimetype}`));
-    }
-  },
-});
+type ProductWallUploadPolicy = Awaited<ReturnType<typeof getProductWallUploadPolicy>>;
+
+function productWallFileFilter(_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) {
+  if (ALLOWED_IMAGE_MIMES.has(normalizeMimeType(file.mimetype)) || isZipUpload(file) || isRarUpload(file)) {
+    cb(null, true);
+  } else {
+    cb(new Error(`不支持的图片或压缩包格式: ${file.mimetype}`));
+  }
+}
+
+const policyMulterInstances = new Map<string, multer.Multer>();
+
+/** 按业务策略值取 multer 实例：limits 直接等于策略值，策略一改就换新实例（同策略值复用）。
+ *  落盘前就由 multer 截断/拒收，而不是等文件全部写完再由 validateProductWallUploadFiles 校验。 */
+export function getPolicyMulter(maxBytes: number, maxFiles: number): multer.Multer {
+  const key = `${maxBytes}:${maxFiles}`;
+  const cached = policyMulterInstances.get(key);
+  if (cached) return cached;
+  if (policyMulterInstances.size >= POLICY_MULTER_CACHE_MAX) policyMulterInstances.clear();
+  const instance = multer({
+    defParamCharset: 'utf-8',
+    dest: PRODUCT_WALL_DIR,
+    limits: { fileSize: maxBytes, files: maxFiles },
+    fileFilter: productWallFileFilter,
+  });
+  policyMulterInstances.set(key, instance);
+  return instance;
+}
+
+/** multer 的限额错误换成与 validateProductWallUploadFiles 相同的文案；其余错误原样透传 */
+function translateUploadLimitError(
+  err: unknown,
+  field: string,
+  policy: ProductWallUploadPolicy,
+  effectiveMaxFiles: number,
+): unknown {
+  if (!(err instanceof multer.MulterError)) return err;
+  if (err.code === 'LIMIT_FILE_SIZE') return badRequest(`单张图片不能超过 ${policy.maxSizeMb}MB`);
+  if (err.code === 'LIMIT_FILE_COUNT' || (err.code === 'LIMIT_UNEXPECTED_FILE' && err.field === field)) {
+    return badRequest(`单次最多上传 ${effectiveMaxFiles} 张图片`);
+  }
+  return err;
+}
+
+/** 调用方式与 multer 实例的 .array() 一致，但限额在请求到来时按业务策略解析。
+ *  超过「文件数 × 单文件上限 + 余量」的请求按 Content-Length 直接拒绝，不读请求体。 */
+export function createPolicyImageUpload(resolvePolicy: () => Promise<ProductWallUploadPolicy>) {
+  return {
+    array(field: string, maxCount?: number): RequestHandler {
+      return async (req, res, next) => {
+        let policy: ProductWallUploadPolicy;
+        try {
+          policy = await resolvePolicy();
+        } catch (err) {
+          next(err);
+          return;
+        }
+        const effectiveMaxFiles = Math.max(1, Math.min(policy.maxFiles, maxCount ?? policy.maxFiles));
+        const declaredLength = Number(req.headers['content-length']);
+        if (
+          req.headers['content-length'] &&
+          Number.isFinite(declaredLength) &&
+          declaredLength > effectiveMaxFiles * policy.maxBytes + UPLOAD_REQUEST_OVERHEAD_BYTES
+        ) {
+          next(
+            httpError(
+              413,
+              `上传内容总大小超过限制（单次最多 ${effectiveMaxFiles} 个文件，每个不超过 ${policy.maxSizeMb}MB）`,
+            ),
+          );
+          return;
+        }
+        getPolicyMulter(policy.maxBytes, effectiveMaxFiles).array(field, effectiveMaxFiles)(
+          req,
+          res,
+          (err: unknown) => {
+            next(err ? translateUploadLimitError(err, field, policy, effectiveMaxFiles) : undefined);
+          },
+        );
+      };
+    },
+  };
+}
+
+export const imageUpload = createPolicyImageUpload(getProductWallUploadPolicy);
 
 export async function getProductWallUploadPolicy() {
   const { uploadPolicy } = await getBusinessConfig();
@@ -608,17 +687,218 @@ function cleanupPendingImages(images: PendingProductWallImage[]) {
   }
 }
 
-function imageRatioFromBuffer(buffer: Buffer) {
+// ── Image header ────────────────────────────────────────────
+
+/** 交给 canvas 解码的像素上限：超过即不解码 */
+export const PRODUCT_WALL_IMAGE_MAX_PIXELS = 50_000_000;
+export const PRODUCT_WALL_IMAGE_MAX_SIDE = 20_000;
+/** 读头部判定尺寸时最多扫这么多字节（JPEG 的 APP 段可能很长，SOF 在其后） */
+const IMAGE_HEADER_SCAN_MAX_BYTES = 16 * 1024 * 1024;
+const IMAGE_HEAD_PROBE_BYTES = 256 * 1024;
+/** 记下「这张图不解码」的结论，上限防止无限增长 */
+const PREVIEW_DECODE_SKIP_CACHE_MAX = 2000;
+const previewDecodeSkipCache = new Set<string>();
+const DEFAULT_IMAGE_RATIO = '4 / 5';
+
+export type RasterImageHeader = { kind: 'raster'; width: number; height: number };
+
+export type ImageHeader =
+  | RasterImageHeader
+  | { kind: 'svg'; width: number | null; height: number | null }
+  | { kind: 'unknown' };
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function readPngDimensions(buf: Buffer) {
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(PNG_SIGNATURE) || buf.toString('latin1', 12, 16) !== 'IHDR') {
+    return null;
+  }
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+function readGifDimensions(buf: Buffer) {
+  const signature = buf.toString('latin1', 0, 6);
+  if (buf.length < 10 || (signature !== 'GIF87a' && signature !== 'GIF89a')) return null;
+  return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+}
+
+function readWebpDimensions(buf: Buffer) {
+  if (buf.length < 25 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') {
+    return null;
+  }
+  const chunk = buf.toString('latin1', 12, 16);
+  // VP8X 画布宽-1 / 高-1 各 24 位小端
+  if (chunk === 'VP8X') {
+    return buf.length >= 30 ? { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) } : null;
+  }
+  // VP8L：签名 0x2F 后是 14 位宽-1、14 位高-1
+  if (chunk === 'VP8L') {
+    const bits = buf.readUInt32LE(21);
+    return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+  }
+  // VP8（有损）：帧起始码 9D 01 2A 后是两个 14 位宽高
+  if (chunk === 'VP8 ' && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+    return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+  }
+  return null;
+}
+
+function readJpegDimensions(buf: Buffer) {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 4 <= buf.length) {
+    if (buf[offset] !== 0xff) return null;
+    const marker = buf[offset + 1];
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    offset += 2;
+    // 无长度字段的独立标记：SOI、TEM、RSTn
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    // 到了扫描数据或文件尾还没见到 SOF：判定不了
+    if (marker === 0xd9 || marker === 0xda || offset + 2 > buf.length) return null;
+    const segmentLength = buf.readUInt16BE(offset);
+    if (segmentLength < 2) return null;
+    const isStartOfFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isStartOfFrame) {
+      if (offset + 7 > buf.length) return null;
+      return { width: buf.readUInt16BE(offset + 5), height: buf.readUInt16BE(offset + 3) };
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+
+/** librsvg 换算 SVG 绝对单位用的是 90dpi，与 canvas 实测一致 */
+const SVG_ABSOLUTE_UNIT_PX: Record<string, number> = {
+  px: 1,
+  pt: 90 / 72,
+  pc: 15,
+  mm: 90 / 25.4,
+  cm: 90 / 2.54,
+  in: 90,
+  q: 90 / 101.6,
+};
+
+function svgLengthToPx(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const match = value.trim().match(/^(-?\d*\.?\d+)(px|pt|pc|mm|cm|in|q)?$/i);
+  if (!match) return null;
+  const px = Number(match[1]) * SVG_ABSOLUTE_UNIT_PX[(match[2] || 'px').toLowerCase()];
+  return Number.isFinite(px) && px > 0 ? px : null;
+}
+
+function readSvgTagAttribute(tag: string, name: string): string | null {
+  const match = tag.match(new RegExp(`[\\s]${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+  if (!match) return null;
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+}
+
+/** 取根 <svg> 起始标签：先剥掉注释与 CDATA，再按引号状态找到真正的 '>' */
+function extractSvgRootTag(text: string): string | null {
+  const stripped = text.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, ' ');
+  const open = stripped.search(/<svg[\s/>]/i);
+  if (open < 0) return null;
+  let quote = '';
+  for (let index = open + 4; index < stripped.length; index += 1) {
+    const char = stripped[index];
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '>') {
+      return stripped.slice(open, index);
+    }
+  }
+  return null;
+}
+
+/** 只为算比例：行内 style 的宽高优先于 width/height 属性（CSS 优先级如此，canvas 实测一致） */
+function readSvgDimensions(text: string): { width: number | null; height: number | null } {
+  const tag = extractSvgRootTag(text);
+  if (!tag) return { width: null, height: null };
+  const declarations = (readSvgTagAttribute(tag, 'style') || '')
+    .split(';')
+    .map((declaration) => declaration.replace(/\s*!important\s*$/i, '').trim())
+    .filter(Boolean);
+  const fromStyle = (property: string) => {
+    for (const declaration of declarations) {
+      const separator = declaration.indexOf(':');
+      if (separator > 0 && declaration.slice(0, separator).trim().toLowerCase() === property) {
+        return svgLengthToPx(declaration.slice(separator + 1).trim());
+      }
+    }
+    return null;
+  };
+  return {
+    width: fromStyle('width') ?? svgLengthToPx(readSvgTagAttribute(tag, 'width')),
+    height: fromStyle('height') ?? svgLengthToPx(readSvgTagAttribute(tag, 'height')),
+  };
+}
+
+/** 只读文件头判定格式与尺寸，不解码像素。unknown = 不支持的格式、损坏或被伪装的文件。 */
+export function readImageHeader(buffer: Buffer): ImageHeader {
+  // 位图格式不会以 '<' 开头；以 '<' 开头的（含 BOM/空白前导）按 XML/SVG 文本处理
+  if (/^\s*</.test(buffer.toString('utf8', 0, Math.min(buffer.length, 64)))) {
+    const svg = readSvgDimensions(buffer.toString('utf8', 0, Math.min(buffer.length, 64 * 1024)));
+    return svg.width || svg.height ? { kind: 'svg', ...svg } : { kind: 'svg', width: null, height: null };
+  }
+  const dimensions =
+    readPngDimensions(buffer) || readGifDimensions(buffer) || readWebpDimensions(buffer) || readJpegDimensions(buffer);
+  return dimensions ? { kind: 'raster', ...dimensions } : { kind: 'unknown' };
+}
+
+/** 是否允许把这张图交给 canvas 解码。SVG 一律不允许：它的尺寸可以被 <style>/style 改写，
+ *  读属性防不住，而 canvas 在赋 src 时就按最终尺寸整图栅格化。 */
+export function isImageDecodeAllowed(header: ImageHeader): boolean {
+  if (header.kind !== 'raster' || header.width <= 0 || header.height <= 0) return false;
+  return (
+    header.width <= PRODUCT_WALL_IMAGE_MAX_SIDE &&
+    header.height <= PRODUCT_WALL_IMAGE_MAX_SIDE &&
+    header.width * header.height <= PRODUCT_WALL_IMAGE_MAX_PIXELS
+  );
+}
+
+function readFileHead(path: string, size: number, maxBytes: number): Buffer {
+  const fd = openSync(path, 'r');
   try {
-    if (buffer.length > 20 * 1024 * 1024) return '4 / 5';
-    const image = new Image();
-    image.src = buffer;
-    if (!image.width || !image.height) return '4 / 5';
-    const width = Math.max(1, Math.round(image.width));
-    const height = Math.max(1, Math.round(image.height));
-    return `${width} / ${height}`;
+    const chunk = Buffer.alloc(Math.min(size, maxBytes));
+    let read = 0;
+    while (read < chunk.length) {
+      const count = readSync(fd, chunk, read, chunk.length - read, read);
+      if (count <= 0) break;
+      read += count;
+    }
+    return chunk.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 读文件头判定格式与尺寸。先只读开头一小段；仅当是 JPEG 且 SOF 落在前段之外时才放大读取范围。 */
+export function readImageHeaderFromFile(path: string, size: number): ImageHeader {
+  const head = readFileHead(path, size, IMAGE_HEAD_PROBE_BYTES);
+  const header = readImageHeader(head);
+  if (header.kind !== 'unknown' || size <= head.length || head[0] !== 0xff || head[1] !== 0xd8) return header;
+  return readImageHeader(readFileHead(path, size, IMAGE_HEADER_SCAN_MAX_BYTES));
+}
+
+function ratioFromImageHeader(header: ImageHeader): string {
+  if (header.kind === 'unknown') return DEFAULT_IMAGE_RATIO;
+  const width = header.width ? Math.max(1, Math.round(header.width)) : 0;
+  const height = header.height ? Math.max(1, Math.round(header.height)) : 0;
+  return width && height ? `${width} / ${height}` : DEFAULT_IMAGE_RATIO;
+}
+
+/** 显示比例只取自文件头，不解码像素 */
+export function imageRatioFromBuffer(buffer: Buffer) {
+  try {
+    if (buffer.length > 20 * 1024 * 1024) return DEFAULT_IMAGE_RATIO;
+    // 只读文件头取宽高：此前为量比例整图解码，正是解压炸弹的入口
+    return ratioFromImageHeader(readImageHeader(buffer));
   } catch {
-    return '4 / 5';
+    return DEFAULT_IMAGE_RATIO;
   }
 }
 
@@ -635,7 +915,9 @@ function hasImageMagic(buffer: Buffer, ext: string): boolean {
 }
 
 function imageRatioFromPath(path: string) {
-  return imageRatioFromBuffer(readFileSync(path));
+  const size = statSync(path).size;
+  if (size > 20 * 1024 * 1024) return DEFAULT_IMAGE_RATIO;
+  return ratioFromImageHeader(readImageHeaderFromFile(path, size));
 }
 
 // ── Preview generation ──────────────────────────────────────
@@ -652,9 +934,27 @@ export async function generatePreviewImage(
     if (!previewPath) return null;
     if (existsSync(previewPath)) return previewUrl;
 
+    // 解码前先读文件头：canvas 在赋 src 时就整图解码，几 MB 的高分辨率图（或声明了巨大
+    // 尺寸的 SVG）能占数 GB。尺寸超限或判定不了的图不交给 canvas——原图照常可用，只是没有预览
+    const sourceStat = statSync(sourcePath);
+    const skipCacheKey = `${sourcePath}|${sourceStat.size}|${sourceStat.mtimeMs}`;
+    if (previewDecodeSkipCache.has(skipCacheKey)) return null;
+    const header = readImageHeaderFromFile(sourcePath, sourceStat.size);
+    if (header.kind !== 'raster' || !isImageDecodeAllowed(header)) {
+      // 读时回填会对没有预览的图反复重试：记下结论，之后的重试不再读文件、不再打日志
+      if (previewDecodeSkipCache.size >= PREVIEW_DECODE_SKIP_CACHE_MAX) previewDecodeSkipCache.clear();
+      previewDecodeSkipCache.add(skipCacheKey);
+      if (header.kind === 'raster') {
+        logger.warn(
+          { sourceImageUrl: sourceImageUrl || null, width: header.width, height: header.height },
+          '[ProductWall] Preview skipped: image dimensions exceed the decode limit',
+        );
+      }
+      return null;
+    }
+    if (header.width <= maxWidth && sourceStat.size < PRODUCT_WALL_PREVIEW_MIN_SOURCE_BYTES) return null;
+
     const image = await loadImage(sourcePath);
-    const sourceSize = statSync(sourcePath).size;
-    if (image.width <= maxWidth && sourceSize < PRODUCT_WALL_PREVIEW_MIN_SOURCE_BYTES) return null;
 
     const width = Math.min(maxWidth, Math.max(1, Math.round(image.width)));
     const scale = width / image.width;

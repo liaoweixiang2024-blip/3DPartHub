@@ -216,6 +216,16 @@ export const mutationLimiter = createLimiter('mutation', {
   message: { success: false, message: '操作过于频繁，请稍后再试' },
 });
 
+// 换绑邮箱的提交：要同时给出旧、新两个 6 位验证码。验证码本身错 5 次作废，
+// 这里再按来源单独限流，正常使用一两次就够，不给穷举留带宽。
+export const changeEmailLimiter = createLimiter('change-email', {
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  max: 20,
+  keyGenerator: userOrIpKey,
+  message: { detail: '操作过于频繁，请稍后再试' },
+});
+
 export const demandSubmissionLimiter = createLimiter('demand-submission', {
   windowMs: 10 * 60 * 1000,
   limit: 8,

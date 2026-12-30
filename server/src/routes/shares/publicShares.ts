@@ -15,7 +15,7 @@ import { getInvisibleCategoryIdsForRequest } from '../../services/categoryAccess
 import { withAssetVersion } from '../../services/gltfAsset.js';
 import { resolveDbModelDownloadTarget } from '../../services/modelDownloadTarget.js';
 import { MODEL_STATUS } from '../../services/modelStatus.js';
-import { asSingleString, hasShareAccess, SHARE_ACCESS_TOKEN_TTL_MS } from './common.js';
+import { asSingleString, hasShareAccess, SHARE_ACCESS_TOKEN_TTL_MS, shareInfoCacheKey } from './common.js';
 
 type ShareInfoCache = {
   allowDownload: boolean;
@@ -87,7 +87,7 @@ export function createPublicSharesRouter() {
     // v2: 响应新增 drawings 数组（旧缓存无该字段，避免 TTL 窗口内丢图纸）
     // v3: model 新增 categoryId（v6.2.2 公开侧分类可见性复核需要；v2 缓存无该字段）
     const { value: shareRaw } = await cacheGetOrSet<ShareInfoCache | null>(
-      `cache:share:info:v3:${token}`,
+      shareInfoCacheKey(token),
       detailTtl,
       async () => {
         const result = await prisma.shareLink.findUnique({
@@ -145,7 +145,7 @@ export function createPublicSharesRouter() {
     }
 
     if (!share.model) {
-      await cacheDel(`cache:share:info:v3:${token}`);
+      await cacheDel(shareInfoCacheKey(token));
       res.status(404).json({ detail: '分享的模型已被删除' });
       return;
     }
@@ -153,7 +153,7 @@ export function createPublicSharesRouter() {
     // 模型被删除/下架/转换中：与详情页口径一致（非 COMPLETED 对外不可见），
     // 分享旁路不得继续暴露其元数据；缓存里带着旧状态也要即刻驱逐
     if (share.model.status !== MODEL_STATUS.COMPLETED) {
-      await cacheDel(`cache:share:info:v3:${token}`);
+      await cacheDel(shareInfoCacheKey(token));
       res.status(404).json({ detail: '分享的模型已下架' });
       return;
     }
@@ -563,8 +563,8 @@ export function createPublicSharesRouter() {
       }
 
       // Invalidate the cached share info so the remaining-download count stays accurate.
-      // 注意 key 带 v3 前缀（写入是 cache:share:info:v3:...，历史上曾漏写版本号导致余量长期显示旧值）
-      await cacheDel(`cache:share:info:v3:${token}`);
+      // 写入与驱逐共用 shareInfoCacheKey，余量显示跟随最新值
+      await cacheDel(shareInfoCacheKey(token));
     }
 
     // 分享下载同样计入全局统计：写下载事件流水 + 递增模型下载次数。

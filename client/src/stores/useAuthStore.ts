@@ -2,6 +2,7 @@ import axios from 'axios';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import client from '../api/client';
+import { syncUserScopedLocalData } from '../lib/userLocalData';
 import type { User, AuthTokens } from '../types';
 import { useFavoriteStore } from './useFavoriteStore';
 
@@ -203,6 +204,8 @@ export const useAuthStore = create<AuthState>()(
         // 被 catch 当成网络错误走「乐观保活」，已死的会话被当成仍登录。
         // 微任务在整个模块图求值完成后才执行，此时 client 必然已就绪。
         queueMicrotask(() => {
+          // 持久化恢复的 set 发生在下方订阅挂上之前，账号归属的同步要在这里补一次
+          reconcileUserScopedLocalData(state?.user?.id ?? null);
           void state?.restoreSessionFromCookie().finally(() => {
             state?.setHasHydrated(true);
           });
@@ -223,3 +226,15 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+
+/* 账号变了——登录成另一个账号、会话失效、退出登录（user 置空）——就清掉上一位账号留在
+ * 本机的选型草稿、询价联系人与收藏，共用设备时下一位读不到。 */
+function reconcileUserScopedLocalData(userId: string | null | undefined) {
+  if (!syncUserScopedLocalData(userId)) return;
+  useFavoriteStore.setState({ favoriteIds: new Set<string>(), _pendingIds: new Set<string>() });
+}
+
+useAuthStore.subscribe((state, prev) => {
+  const userId = state.user?.id ?? null;
+  if (userId !== (prev.user?.id ?? null)) reconcileUserScopedLocalData(userId);
+});

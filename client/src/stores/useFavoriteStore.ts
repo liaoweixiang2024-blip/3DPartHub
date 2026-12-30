@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { favoriteApi } from '../api/favorites';
+import { FAVORITES_STORAGE_KEY } from '../lib/userLocalData';
 
 interface FavoriteState {
   favoriteIds: Set<string>;
@@ -57,7 +58,7 @@ export const useFavoriteStore = create<FavoriteState>()(
       },
     }),
     {
-      name: 'favorites-storage',
+      name: FAVORITES_STORAGE_KEY,
       // _pendingIds 是「进行中」的瞬态状态，绝不能持久化——
       // JSON.stringify(Set) 会得到 "{}"，刷新加载后 _pendingIds 变成空对象，
       // _pendingIds.has() 就会抛 "not a function"，导致收藏/取消收藏全部失败。

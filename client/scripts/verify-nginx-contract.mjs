@@ -72,6 +72,28 @@ check(
   'favicon/logo/watermark 正则必须用捕获组映射 alias（防 /app/static/static/ 双重路径）',
 );
 
+// ── 品牌 SVG 必须落沙箱 ──────────────────────────────────────────────
+// favicon/logo/watermark 下的 SVG 同时匹配「品牌资源」与「通用 SVG 沙箱」两个
+// 正则，nginx 取配置顺序里首个命中的——品牌资源正则在前，SVG 沙箱永远轮不到，
+// 管理员上传的 SVG 直开即站内脚本执行。专用沙箱块必须排在品牌资源块之前。
+const BRAND_SVG = 'location ~* ^/static/(favicon|logo|watermark)/(.+\\.svg)$ {';
+const BRAND_ANY = 'location ~* ^/static/(favicon|logo|watermark)/(.+)$ {';
+const brandSvgAt = conf.indexOf(BRAND_SVG);
+const brandAnyAt = conf.indexOf(BRAND_ANY);
+check(brandSvgAt >= 0, '缺少品牌资源 SVG 沙箱 location（favicon/logo/watermark 下的 SVG 直开可执行脚本）');
+check(
+  brandSvgAt >= 0 && brandAnyAt >= 0 && brandSvgAt < brandAnyAt,
+  '品牌资源 SVG 沙箱 location 必须声明在品牌资源 location 之前（nginx 取首个匹配的正则）',
+);
+if (brandSvgAt >= 0) {
+  const block = conf.slice(brandSvgAt, conf.indexOf('\n    }', brandSvgAt));
+  check(/Content-Security-Policy "[^"]*\bsandbox\b"/.test(block), '品牌资源 SVG location 必须带 sandbox CSP');
+  check(
+    /Cache-Control "public, max-age=300, must-revalidate"/.test(block),
+    '品牌资源 SVG location 的缓存策略必须与品牌资源 location 一致（must-revalidate，不能 immutable）',
+  );
+}
+
 if (failures.length > 0) {
   console.error(`nginx.conf 合同检查失败（${failures.length} 项）：`);
   for (const f of failures) console.error(`  ✗ ${f}`);

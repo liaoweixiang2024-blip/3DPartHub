@@ -31,6 +31,23 @@ const ACTION_MAP: Record<string, string> = {
   DELETE: 'delete',
 };
 
+/** 入审计行的请求体字段白名单 */
+const AUDIT_BODY_FIELDS = [
+  'name',
+  'status',
+  'classification',
+  'description',
+  'role',
+  'email',
+  'username',
+  'format',
+  'title',
+  'modelId',
+] as const;
+const AUDIT_FIELD_MAX_LENGTH = 200;
+const AUDIT_EMAIL_MAX_LENGTH = 254;
+const AUDIT_PATH_MAX_LENGTH = 512;
+
 // 用户自助操作路由（操作者即当事人）：绑定 resourceId 到用户 id，
 // 用户编辑弹窗「最近管理操作」因此能展示用户自己的改资料/改密/换绑邮箱。
 // 验证码发送（change-email/code）属高频噪声，不纳入
@@ -152,7 +169,8 @@ export function autoAudit(req: Request, _res: Response, next: NextFunction) {
 
         const details: Record<string, Prisma.InputJsonValue> = {
           method: req.method,
-          path,
+          // 查询串里有下载令牌等一次性凭证：只存路径并限长
+          path: pathOnly.slice(0, AUDIT_PATH_MAX_LENGTH),
           statusCode: _res.statusCode,
         };
 
@@ -166,23 +184,16 @@ export function autoAudit(req: Request, _res: Response, next: NextFunction) {
         // Include relevant body fields (sanitized)
         if (body && typeof body === 'object') {
           const safeFields: Record<string, Prisma.InputJsonValue> = {};
-          for (const key of [
-            'name',
-            'status',
-            'classification',
-            'description',
-            'role',
-            'email',
-            'username',
-            'format',
-            'title',
-            'modelId',
-          ]) {
+          for (const key of AUDIT_BODY_FIELDS) {
             const value = body[key];
             if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
               // 邮箱归一小写：登录行靠 details.body.email 关联到用户（用户编辑弹窗
               // 「最近登录」按库内小写邮箱匹配），大小写不一致会漏
-              safeFields[key] = key === 'email' && typeof value === 'string' ? value.trim().toLowerCase() : value;
+              // 字段限长：审计对所有 /api 写请求生效（含匿名的 4xx），不限长的话
+              // 单 IP 靠全站限流额度就能往库里灌 GB 级文本
+              const text = key === 'email' && typeof value === 'string' ? value.trim().toLowerCase() : String(value);
+              const max = key === 'email' ? AUDIT_EMAIL_MAX_LENGTH : AUDIT_FIELD_MAX_LENGTH;
+              safeFields[key] = typeof value !== 'string' ? value : text.slice(0, max);
             }
           }
           if (Object.keys(safeFields).length > 0) {

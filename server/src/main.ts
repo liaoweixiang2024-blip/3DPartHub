@@ -31,7 +31,9 @@ import {
   refreshLimiter,
   tokenGenLimiter,
   mutationLimiter,
+  changeEmailLimiter,
 } from './middleware/security.js';
+import { createStaticAccessGuard } from './middleware/staticAccess.js';
 import auditRouter from './routes/audit.js';
 import authRouter from './routes/auth.js';
 import batchDownloadsRouter from './routes/batch-downloads.js';
@@ -262,6 +264,8 @@ app.use('/api/notifications/batch', mutationLimiter);
 app.use('/api/notifications/batch-read', mutationLimiter);
 app.use('/api/downloads/batch-delete', mutationLimiter);
 app.use('/api/model-groups/batch-merge', mutationLimiter);
+// 换绑邮箱提交：验证码猜错 5 次即作废，这里再限制提交频率
+app.post('/api/auth/change-email', changeEmailLimiter);
 app.use('/api', apiLimiter);
 
 // IP access control & hotlink protection
@@ -269,18 +273,6 @@ app.use(ipGuard);
 
 // Backend maintenance gate for APIs and protected model assets.
 app.use(maintenanceGuard);
-
-const blockedStaticDirs = new Set([
-  'backups',
-  '_backup_db',
-  '_safety_snapshots',
-  'html-previews',
-  'originals',
-  'ticket-attachments',
-  'inquiry-attachments',
-  'drawings',
-  'batch',
-]);
 
 function setStaticSecurityHeaders(res: express.Response, filePath: string) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -309,30 +301,6 @@ async function staticModelAssetsRequireAuth(): Promise<boolean> {
   return value;
 }
 
-/** 静态资源段登录校验（models 段随 require_login_browse 开关；temp-previews 无条件）。
- *  返回验证通过的观看者（payload 含 userId/role），供 temp-previews 的属主校验使用。 */
-async function requireStaticViewer(
-  req: express.Request,
-  res: express.Response,
-): Promise<Awaited<ReturnType<typeof getVerifiedRequestUser>>> {
-  try {
-    const verified = await getVerifiedRequestUser(req);
-    if (!verified) {
-      res.status(401).json({ detail: '需要登录后才能查看模型预览', code: 'LOGIN_REQUIRED_BROWSE' });
-      return null;
-    }
-    if (verified.mustChangePassword) {
-      res.status(403).json({ detail: '首次登录请先修改密码', code: 'PASSWORD_CHANGE_REQUIRED' });
-      return null;
-    }
-    return verified;
-  } catch (err) {
-    logger.error({ err }, 'Failed to authorize model asset');
-    res.status(500).json({ detail: '认证服务暂不可用' });
-    return null;
-  }
-}
-
 /** temp-preview 属主校验：与上传/删除接口同口径（temp-preview.ts 的 tempPreviewOwnerKey）。
  *  上传时写入 Redis 映射 temp-preview:owner:<sessionId> → ownerKey（sha256(user:<userId>) 前 40 位，
  *  TTL 覆盖文件寿命），读取时比对当前登录者。映射已过期/Redis 异常一律拒绝（fail-closed，
@@ -353,34 +321,16 @@ async function isTempPreviewSessionOwner(
   }
 }
 
-app.use('/static', async (req, res, next) => {
-  const path = req.path;
-  const firstSegment = path.split('/').filter(Boolean)[0] || '';
-  if (blockedStaticDirs.has(firstSegment) || firstSegment.startsWith('.restore_')) {
-    res.status(404).end();
-    return;
-  }
-
-  // 缩略图与模型文件同门槛：开启「需登录浏览」后，匿名者凭 URL 仍能拉到缩略图
-  // 的话，模型外观对未登录访客就是可探测的（列表/详情都拦了，静态段不能漏）
-  if ((firstSegment === 'models' || firstSegment === 'thumbnails') && (await staticModelAssetsRequireAuth())) {
-    if (!(await requireStaticViewer(req, res))) return;
-  }
-
-  // 临时预览是登录用户上传的 STEP 转换产物（可能含商业机密图纸）：匿名不得凭 URL
-  // 直接拖走，且登录只是第一步——还须通过属主校验，其他登录用户拿到/猜到 URL
-  // 也不行（与上传/删除接口的 owner 绑定同口径，不匹配一律 404 不暴露存在性）
-  if (firstSegment === 'temp-previews') {
-    const viewer = await requireStaticViewer(req, res);
-    if (!viewer) return;
-    const sessionId = path.split('/').filter(Boolean)[1] || '';
-    if (!(await isTempPreviewSessionOwner(sessionId, viewer.payload))) {
-      res.status(404).end();
-      return;
-    }
-  }
-  next();
-});
+// /static 目录级门槛（登录门槛、temp-preview 属主、内部目录拦截）。路径判定必须基于解码
+// 并归一化后的结果，与 express.static 的落盘口径一致——门槛与测试见 staticAccess.ts。
+app.use(
+  '/static',
+  createStaticAccessGuard({
+    modelAssetsRequireAuth: staticModelAssetsRequireAuth,
+    verifyViewer: getVerifiedRequestUser,
+    isTempPreviewSessionOwner,
+  }),
+);
 
 // 云优先服务：配了云就从云端流式代理（支持 Range），未配云端 / 云端 miss 时回退 express.static 本地。
 // API GET 响应必须每次带 etag 再验证：没有显式 no-cache 时浏览器会「启发式缓存」

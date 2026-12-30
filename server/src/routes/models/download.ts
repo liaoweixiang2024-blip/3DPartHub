@@ -141,6 +141,13 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
     const authHeaderPayload = verifiedAuthUser?.payload || null;
     const authPayload = downloadTokenPayload || authHeaderPayload;
 
+    // 「下载功能」关闭时文件直链同样不可用：featureGuard 只挂在 /api/downloads 前缀上，
+    // 这里不拦的话，已签发的短令牌链接与带登录态的直连 GET 照样能取到文件
+    if ((await getSetting<boolean>('feature_downloads_enabled')) === false && authHeaderPayload?.role !== 'ADMIN') {
+      await sendResourceError(req, res, 403, '下载功能已关闭', { htmlTitle: '下载功能已关闭' });
+      return;
+    }
+
     // Check if login is required to download
     const requireLogin = await getSetting<boolean>('require_login_download');
     if (requireLogin && !authPayload) {

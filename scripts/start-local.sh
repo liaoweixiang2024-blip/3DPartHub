@@ -164,26 +164,81 @@ verify_or_repair_postgres_credentials() {
   exit 1
 }
 
+# Only a dev process started from this repo's server/ or client/ directory may
+# be stopped by port. Anything else holding the port — typically the container
+# runtime's port forwarder (colima's ssh process, publishing the port for some
+# container) — must be left alone: that one process also forwards the Docker
+# socket and the PostgreSQL/Redis ports, so killing it takes Docker and the data
+# services down and the API can never come up.
+pid_is_project_dev_process() {
+  cwd="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  case "$cwd" in
+    "$ROOT_DIR"/server|"$ROOT_DIR"/client) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+port_holders() {
+  lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null || true
+}
+
+describe_foreign_port_holders() {
+  port="$1"
+  shift
+  for pid in "$@"; do
+    comm="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+    echo "  pid ${pid}: ${comm:-unknown}"
+    case "$comm" in
+      *ssh*)
+        publishers="$(docker ps --filter "publish=${port}" --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')"
+        if [ -n "$publishers" ]; then
+          echo "    This is the container runtime's port forwarding for container(s): ${publishers}"
+          for name in $publishers; do
+            echo "    Free the port first, e.g.:  docker stop ${name}   (bring it back later with: docker start ${name})"
+          done
+        fi
+        ;;
+    esac
+  done
+}
+
 kill_port_listener() {
   port="$1"
   if ! command -v lsof >/dev/null 2>&1; then
     return
   fi
 
-  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-  if [ -z "$pids" ]; then
+  ours=""
+  foreign=""
+  for pid in $(port_holders "$port"); do
+    if pid_is_project_dev_process "$pid"; then
+      ours="$ours $pid"
+    else
+      foreign="$foreign $pid"
+    fi
+  done
+
+  if [ -n "$foreign" ]; then
+    echo "Port ${port} is in use by a program that is not a dev process of this project; leaving it alone:"
+    describe_foreign_port_holders "$port" $foreign
+    echo "Resolve the conflict above, then run this script again."
+    return 1
+  fi
+
+  if [ -z "$ours" ]; then
     return
   fi
 
-  echo "Stopping old local process on port ${port}: ${pids}"
-  kill $pids 2>/dev/null || true
-  sleep 1
-
-  remaining="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-  if [ -n "$remaining" ]; then
-    echo "Force stopping old local process on port ${port}: ${remaining}"
-    kill -9 $remaining 2>/dev/null || true
-  fi
+  echo "Stopping old local dev process on port ${port}:${ours}"
+  kill $ours 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    if [ -z "$(port_holders "$port")" ]; then
+      return
+    fi
+    sleep 1
+  done
+  echo "Force stopping old local dev process on port ${port}."
+  kill -9 $ours 2>/dev/null || true
 }
 
 start_dev_processes() {

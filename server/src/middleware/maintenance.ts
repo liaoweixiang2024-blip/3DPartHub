@@ -1,6 +1,8 @@
+import { posix } from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { logger } from '../lib/logger.js';
 import { getMaintenanceStatus } from '../lib/maintenance.js';
+import { decodeRequestPath } from '../lib/staticPathPolicy.js';
 import { getVerifiedRequestUser } from './auth.js';
 
 const PUBLIC_API_ALLOWLIST = [
@@ -23,8 +25,16 @@ function isAllowlisted(path: string): boolean {
   return PUBLIC_API_ALLOWLIST.some((pattern) => pattern.test(path));
 }
 
+/** /static 路径按解码并归一化后的结果判定，与 express.static 的落盘口径一致：
+ *  `/static/%6dodels/x.glb`、`/static/models/../x` 都要落到同一个结论。 */
+function maintenancePath(rawPath: string): string {
+  if (!rawPath.startsWith('/static')) return rawPath;
+  const decoded = decodeRequestPath(rawPath);
+  return decoded ? posix.normalize(decoded) : rawPath;
+}
+
 export async function maintenanceGuard(req: Request, res: Response, next: NextFunction) {
-  if (!shouldCheckMaintenance(req.path) || isAllowlisted(req.path)) {
+  if (!shouldCheckMaintenance(maintenancePath(req.path)) || isAllowlisted(req.path)) {
     next();
     return;
   }

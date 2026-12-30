@@ -1,6 +1,6 @@
 {
   "name": "3dparthub-server",
-  "version": "6.3.2",
+  "version": "6.3.3",
   "type": "module",
   "scripts": {
     "dev": "node --import tsx src/main.ts",
@@ -53,9 +53,13 @@
     "occt-import-js": "^0.0.23",
     "pino": "^10.3.1",
     "prisma": "^5.22.0",
-    "puppeteer-core": "^25.8.0",
-    "svg-captcha": "^1.4.0",
-    "three": "^0.175.0"
+    "svg-captcha": "^1.4.0"
+  },
+  "overrides": {
+    "bullmq": {
+      "semver": "7.8.6",
+      "cron-parser": "5.12.1"
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
@@ -68,7 +72,6 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^1.4.12",
     "@types/nodemailer": "^8.0.0",
-    "@types/three": "^0.175.0",
     "@types/uuid": "^10.0.0",
     "eslint": "^9.39.4",
     "eslint-plugin-import": "^2.32.0",

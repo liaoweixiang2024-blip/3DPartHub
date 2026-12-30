@@ -40,7 +40,10 @@ export async function cloudFirstStatic(req: Request, res: Response, next: NextFu
   if (!obj) return next(); // 未配云端 / 云端 miss / 出错 → express.static 本地兜底
 
   res.set('Accept-Ranges', 'bytes');
-  res.set('Cache-Control', `public, max-age=${cacheMaxAgeSeconds(subPath)}`);
+  // 过了登录门槛的请求已由 staticAccess 写好 private 缓存头，不得覆盖成 public
+  if (!res.getHeader('Cache-Control')) {
+    res.set('Cache-Control', `public, max-age=${cacheMaxAgeSeconds(subPath)}`);
+  }
   res.set('X-Content-Type-Options', 'nosniff');
   // SVG 可内嵌 <script>，云端直链访问时若无 CSP 会在浏览器执行 → 与本地 express.static
   // 的 setStaticSecurityHeaders 保持一致的严格 CSP，阻断脚本执行。

@@ -68,6 +68,7 @@ import { getErrorMessage } from '../lib/errorNotifications';
 import { getKitListTitle } from '../lib/kitList';
 import { useFeatureFlags, usePublicSettings } from '../lib/publicSettings';
 import { compareOptionValues } from '../lib/selectionSort';
+import { SELECTION_WIZARD_SNAPSHOT_KEY as WIZARD_SNAPSHOT_KEY } from '../lib/userLocalData';
 import { useAuthStore } from '../stores/useAuthStore';
 
 /* ══════════════ Main Page ══════════════ */
@@ -95,7 +96,6 @@ const stickyHeaderOffsetOf = (container: HTMLElement, isDesktop: boolean) => {
      重新选型才清除；但从结果卡点「模型」「技术支持」跳出去看、15 分钟内
      回来（含点选型 tab 进入）则静默恢复，不多这一次点击；
    - 显式入口（?c= 深链 / 选型分享链接）优先，不恢复不问。 */
-const WIZARD_SNAPSHOT_KEY = 'selection:wizard-snapshot';
 /* 同会话窗口：快照最后更新距今在该窗口内视为「会话延续」（静默恢复），
    超出则视为历史草稿（横幅问询，不静默恢复） */
 const WIZARD_SESSION_WINDOW_MS = 2 * 60 * 60 * 1000;

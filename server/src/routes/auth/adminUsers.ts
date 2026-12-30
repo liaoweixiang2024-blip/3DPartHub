@@ -6,6 +6,7 @@ import { cacheDel } from '../../lib/cache.js';
 import { storePasswordResetToken } from '../../lib/captcha.js';
 import { sendPasswordResetEmail } from '../../lib/email.js';
 import { revokeAllTokensBefore } from '../../lib/jwt.js';
+import { clearLoginLockState } from '../../lib/loginGuard.js';
 import { hashPassword } from '../../lib/password.js';
 import { prisma } from '../../lib/prisma.js';
 import { requestSiteUrl } from '../../lib/requestSiteUrl.js';
@@ -17,7 +18,6 @@ import {
 } from '../../lib/settings.js';
 import { authMiddleware, type AuthRequest } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/rbac.js';
-import { clearLoginLockState } from './session.js';
 
 const RESET_TOKEN_TTL_SECONDS = 1800;
 const PASSWORD_MIN_LENGTH = 8;

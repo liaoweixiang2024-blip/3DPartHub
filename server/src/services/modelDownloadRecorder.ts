@@ -39,6 +39,36 @@ export function shouldSkipDownloadRecord(options: ModelDownloadRecordOptions): b
   return options.noRecord && options.dailyLimit <= 0;
 }
 
+/** 不占用户额度的来源：分享访客的事件不带用户，整库打包只有管理员可用 */
+const QUOTA_EXCLUDED_SOURCES = ['share', 'batch'] as const;
+
+export function downloadQuotaKey(modelId: string, format: string): string {
+  return `${modelId}\0${format}`;
+}
+
+/**
+ * 当日额度口径：今天经下载管线下载过的「不同模型 + 格式」，取自事件流水。
+ * 不能数下载历史表——用户可以随时删除或清空自己的历史记录，删掉额度就恢复了。
+ * 事件流水没有面向用户的删除入口，删历史不影响计数。
+ */
+export async function distinctModelDownloadsToday(
+  prisma: Prisma.TransactionClient,
+  userId: string,
+  since: Date,
+): Promise<Set<string>> {
+  const groups = await prisma.downloadEvent.groupBy({
+    by: ['modelId', 'format'],
+    where: { userId, source: { notIn: [...QUOTA_EXCLUDED_SOURCES] }, createdAt: { gte: since } },
+  });
+  return new Set(groups.map((group) => downloadQuotaKey(group.modelId, group.format)));
+}
+
+export function startOfLocalDay(now = new Date()): Date {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return today;
+}
+
 export async function recordModelDownload(prisma: DownloadRecorderPrisma, options: ModelDownloadRecordOptions) {
   const { userId, modelId, format, fileSize, dailyLimit, noRecord } = options;
   if (shouldSkipDownloadRecord(options)) return;
@@ -71,19 +101,14 @@ export async function recordModelDownload(prisma: DownloadRecorderPrisma, option
   await prisma.$transaction(async (tx: DownloadRecorderTransaction) => {
     if (dailyLimit > 0) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`download:${userId}:${dayKey}`}))`;
-      const count = await tx.download.count({
-        where: {
-          userId,
-          createdAt: { gte: today },
-        },
-      });
-      if (count >= dailyLimit) throw new DailyDownloadLimitError(dailyLimit);
+      const todayDownloads = await distinctModelDownloadsToday(tx, userId!, today);
+      if (todayDownloads.size >= dailyLimit) throw new DailyDownloadLimitError(dailyLimit);
     }
 
     if (!noRecord || dailyLimit > 0) {
       // 下载历史去重：同一用户+模型+格式只保留一行，重复下载仅刷新时间置顶。
-      // 注意：dailyLimit 计数依赖本表行数，去重后限额按「当天下载的不同模型数」计
-      //（同模型重复下载不消耗额度）——语义比之前宽松，属预期变化。
+      // 历史表只服务「我的下载」列表与 noRecord 判定；额度以事件流水为准（见
+      // distinctModelDownloadsToday），同模型重复下载不消耗额度。
       await tx.download.upsert({
         where: { userId_modelId_format: { userId, modelId, format } },
         create: { userId, modelId, format, fileSize },

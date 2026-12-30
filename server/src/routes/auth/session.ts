@@ -1,7 +1,14 @@
-import { createHash, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { Router, Request, Response } from 'express';
-import { cacheGet, redis } from '../../lib/cache.js';
-import { generateCaptcha, verifyCaptcha, checkRateLimit, storeEmailCode, verifyEmailCode } from '../../lib/captcha.js';
+import { cacheGet } from '../../lib/cache.js';
+import {
+  generateCaptcha,
+  verifyCaptcha,
+  checkRateLimit,
+  storeEmailCode,
+  clearEmailCode,
+  verifyEmailCode,
+} from '../../lib/captcha.js';
 import { sendVerifyCode } from '../../lib/email.js';
 import { assessInviteCode, INVITE_REASON_MSG } from '../../lib/inviteCode.js';
 import {
@@ -15,7 +22,18 @@ import {
   isRefreshFamilyRevoked,
 } from '../../lib/jwt.js';
 import { logger } from '../../lib/logger.js';
-import { hashPassword, verifyPassword } from '../../lib/password.js';
+import {
+  LOGIN_CAPTCHA_AFTER_FAILS,
+  LOGIN_HARD_LOCK_FAILS,
+  LOGIN_IP_MAX_FAILS,
+  LOGIN_UNKNOWN_IP,
+  admitLoginAttempt,
+  clearLoginFailures,
+  readLoginFailState,
+  recordLoginFailureByIp,
+  releaseLoginAttempt,
+} from '../../lib/loginGuard.js';
+import { hashPassword, verifyPasswordLimited, PasswordWorkBusyError } from '../../lib/password.js';
 import { prisma } from '../../lib/prisma.js';
 import { requestSiteUrl } from '../../lib/requestSiteUrl.js';
 import {
@@ -29,23 +47,6 @@ import { apiLimiter, emailCodeLimiter } from '../../middleware/security.js';
 import { clearAuthCookies, readCookie, REFRESH_COOKIE, setAuthCookies } from './cookies.js';
 
 const DUMMY_HASH = '$2a$12$LiVmGbGyGZkP1WQOB7SXOOJ7JqBhDmuOg2WjFwvCSCmXFGpOFHHze';
-const LOGIN_FAIL_PREFIX = 'login_fail:';
-// v6.2.2：邮箱经 SHA256（取前 24 hex）再进 Redis key 名——此前原文直拼，邮箱是
-// 用户可控字符串，key 名卫生与命名空间隔离都更好（计数语义不变，迁移即清零，无感）
-function loginFailKey(email: string): string {
-  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 24);
-  return `${LOGIN_FAIL_PREFIX}${digest}`;
-}
-/** 同一邮箱失败 ≥ 此值后要求图形验证码（不锁号）：真用户输对验证码仍可登录，
- *  陌生人知道邮箱恶意输错密码锁不死账号，只会让该邮箱登录多一步验证码 */
-const LOGIN_CAPTCHA_AFTER_FAILS = 5;
-/** 保底硬锁：要求验证码后仍持续失败到该值（验证码被 OCR/打码平台破解的迹象），
- *  临时锁号防爆破。阈值远高于验证码阈值——真人忘密码会走重置，
- *  几乎不可能「连续输对 30 次验证码 + 密码全错」。计数窗口同 LOGIN_LOCK_SECONDS，
- *  管理端可随时手动解锁（unlock-login 接口）。 */
-const LOGIN_HARD_LOCK_FAILS = 30;
-/** 失败计数窗口：首次失败后 15 分钟自动清零（无新失败则不再要求验证码） */
-const LOGIN_LOCK_SECONDS = 900;
 const MAX_EMAIL_LENGTH = 254;
 
 function normalizeEmailInput(value: unknown): string | null {
@@ -57,58 +58,6 @@ function normalizeEmailInput(value: unknown): string | null {
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-async function recordLoginFailure(email: string): Promise<number> {
-  const key = loginFailKey(email);
-  const fails = await redis.incr(key);
-  if (fails === 1) await redis.expire(key, LOGIN_LOCK_SECONDS);
-  return fails;
-}
-
-async function clearLoginFailures(email: string): Promise<void> {
-  await redis.del(loginFailKey(email));
-}
-
-async function getLoginFailureCount(email: string): Promise<number> {
-  const val = await redis.get(loginFailKey(email));
-  return Number(val) || 0;
-}
-
-// 按邮箱的失败计数只用于触发图形验证码（见 LOGIN_CAPTCHA_AFTER_FAILS）；
-// 硬锁定只按 IP 维度：防跨账号撞库 + 「用受害者邮箱错密码」的定向骚扰只会被
-// 攻击者自己的 IP 锁拦住，受害者从任何网络仍可正常登录（多一步验证码而已）。
-const LOGIN_FAIL_IP_PREFIX = 'login_fail_ip:';
-const LOGIN_IP_MAX_FAILS = 20;
-const LOGIN_IP_LOCK_SECONDS = 900;
-const LOGIN_UNKNOWN_IP = 'unknown';
-
-async function recordLoginFailureByIp(ip: string): Promise<number> {
-  const key = `${LOGIN_FAIL_IP_PREFIX}${ip}`;
-  const fails = await redis.incr(key);
-  if (fails === 1) await redis.expire(key, LOGIN_IP_LOCK_SECONDS);
-  return fails;
-}
-
-async function getLoginIpFailureCount(ip: string): Promise<number> {
-  const val = await redis.get(`${LOGIN_FAIL_IP_PREFIX}${ip}`);
-  return Number(val) || 0;
-}
-
-async function clearLoginIpFailures(ip: string): Promise<void> {
-  await redis.del(`${LOGIN_FAIL_IP_PREFIX}${ip}`);
-}
-
-/** 管理端解锁登录：清空该邮箱（及可选 IP）的登录失败计数，
- *  「账号已临时锁定」与 IP 锁立即解除，无需等 15 分钟计数窗口过期。 */
-export async function clearLoginLockState(target: { email?: string; ip?: string }): Promise<void> {
-  const keys: string[] = [];
-  const normalized = normalizeEmailInput(target.email);
-  if (normalized) keys.push(`${LOGIN_FAIL_PREFIX}${normalized}`);
-  if (typeof target.ip === 'string' && target.ip.trim() && target.ip.length <= 64) {
-    keys.push(`${LOGIN_FAIL_IP_PREFIX}${target.ip.trim()}`);
-  }
-  if (keys.length) await redis.del(...keys);
 }
 
 export function createAuthSessionRouter() {
@@ -171,7 +120,7 @@ export function createAuthSessionRouter() {
       await sendVerifyCode(normalizedEmail, code, requestSiteUrl(req));
       res.json({ message: '验证码已发送' });
     } catch (err: unknown) {
-      await redis.del(`email_code:${normalizedEmail}`);
+      await clearEmailCode(normalizedEmail);
       logger.error({ err: err }, '[auth] Email send failed');
       res.status(500).json({ detail: '邮件发送失败' });
     }
@@ -357,17 +306,14 @@ export function createAuthSessionRouter() {
     const clientIp = req.ip || LOGIN_UNKNOWN_IP;
 
     try {
-      const [failCount, ipFailCount] = await Promise.all([
-        getLoginFailureCount(normalizedEmail),
-        getLoginIpFailureCount(clientIp),
-      ]);
-      if (ipFailCount >= LOGIN_IP_MAX_FAILS) {
+      const { emailFails, ipFails } = await readLoginFailState(normalizedEmail, clientIp);
+      if (ipFails >= LOGIN_IP_MAX_FAILS) {
         res.status(429).json({ detail: '该网络登录失败次数过多，请稍后再试' });
         return;
       }
       // 保底硬锁（见 LOGIN_HARD_LOCK_FAILS 注释）：验证码阶段的持续失败说明验证码
       // 正被破解，此时锁号兜底防爆破；真用户可联系管理员立即解锁
-      if (failCount >= LOGIN_HARD_LOCK_FAILS) {
+      if (emailFails >= LOGIN_HARD_LOCK_FAILS) {
         res.status(429).json({
           detail: '该账号已被临时锁定，请联系管理员解锁或稍后再试',
           code: 'ACCOUNT_LOCKED',
@@ -377,8 +323,8 @@ export function createAuthSessionRouter() {
 
       // 邮箱维度达到阈值 → 要求图形验证码（不锁号）：爆破方每次尝试都要先过验证码，
       // 真用户输对验证码照常登录——恶意输错密码再也无法把别人账号锁死。
-      const captchaRequired = failCount >= LOGIN_CAPTCHA_AFTER_FAILS;
-      if (captchaRequired) {
+      let captchaSolved = false;
+      if (emailFails >= LOGIN_CAPTCHA_AFTER_FAILS) {
         const { captchaId, captchaText } = (req.body ?? {}) as { captchaId?: unknown; captchaText?: unknown };
         if (typeof captchaId !== 'string' || typeof captchaText !== 'string' || !captchaId || !captchaText) {
           res.status(401).json({
@@ -403,15 +349,44 @@ export function createAuthSessionRouter() {
           });
           return;
         }
+        captchaSolved = true;
+      }
+
+      // 原子准入（见 loginGuard.ts）：先占额度再校验密码，并发请求越不过阈值
+      const admission = await admitLoginAttempt(normalizedEmail, clientIp, captchaSolved);
+      if (admission.kind === 'ip-locked') {
+        res.status(429).json({ detail: '该网络登录失败次数过多，请稍后再试' });
+        return;
+      }
+      if (admission.kind === 'account-locked') {
+        res.status(429).json({
+          detail: '该账号已被临时锁定，请联系管理员解锁或稍后再试',
+          code: 'ACCOUNT_LOCKED',
+        });
+        return;
+      }
+      if (admission.kind === 'captcha-required') {
+        res.status(401).json({
+          detail: '该账号登录失败次数较多，请输入图形验证码后重试',
+          code: 'CAPTCHA_REQUIRED',
+          captchaRequired: true,
+        });
+        return;
       }
 
       const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-      const valid = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
+      let valid: boolean;
+      try {
+        valid = await verifyPasswordLimited(password, user?.passwordHash ?? DUMMY_HASH);
+      } catch (err) {
+        if (!(err instanceof PasswordWorkBusyError)) throw err;
+        await releaseLoginAttempt(normalizedEmail, clientIp).catch(() => {});
+        res.status(429).json({ detail: '登录请求较多，请稍后重试', code: 'LOGIN_BUSY' });
+        return;
+      }
       if (!user || !valid) {
-        const [totalFails, totalIpFails] = await Promise.all([
-          recordLoginFailure(normalizedEmail),
-          recordLoginFailureByIp(clientIp),
-        ]);
+        const totalFails = admission.emailFails;
+        const totalIpFails = admission.ipFails;
         if (totalIpFails >= LOGIN_IP_MAX_FAILS) {
           res.status(429).json({ detail: '该网络登录失败次数过多，请稍后再试' });
           return;
@@ -438,9 +413,7 @@ export function createAuthSessionRouter() {
         res.status(403).json({ detail: '账号已被禁用，请联系管理员' });
         return;
       }
-
-      await clearLoginFailures(normalizedEmail);
-      await clearLoginIpFailures(clientIp);
+      await clearLoginFailures(normalizedEmail, clientIp);
 
       // 记录最近登录/活跃时间（best-effort，不阻塞登录）
       prisma.user

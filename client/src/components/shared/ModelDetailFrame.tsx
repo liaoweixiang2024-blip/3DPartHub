@@ -25,7 +25,7 @@ export const MODEL_DETAIL_VARIANTS_CLASS = 'px-6 pt-3';
 export const MODEL_DETAIL_DOWNLOADS_CLASS = 'bg-surface-container-low p-5 pt-3 lg:p-6 lg:pt-3';
 export const MODEL_DETAIL_DOWNLOAD_LIST_CLASS = 'flex flex-col gap-1.5';
 export const MODEL_DETAIL_DOWNLOAD_ROW_BASE_CLASS =
-  'milled-inset flex min-h-[52px] items-center justify-between rounded-sm border border-outline-variant/10 bg-surface-container-lowest p-2.5 transition-colors group';
+  'milled-inset flex min-h-[52px] items-center justify-between rounded-sm border border-outline-variant/14 bg-surface-container-lowest p-2.5 transition-colors group';
 export const MODEL_DETAIL_DOWNLOAD_ROW_INTERACTIVE_CLASS = `${MODEL_DETAIL_DOWNLOAD_ROW_BASE_CLASS} hover:border-primary/50`;
 export const MODEL_DETAIL_SUPPORT_CLASS =
   'mt-auto space-y-2 border-t border-outline-variant/20 bg-surface-container p-4 lg:p-5';

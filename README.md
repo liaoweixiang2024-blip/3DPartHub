@@ -572,7 +572,7 @@ docker-compose logs redis --tail 80
 | 数据库    | PostgreSQL 16                                                    |
 | 缓存/队列 | Redis 7, BullMQ                                                  |
 | 3D 转换   | OpenCASCADE (`occt-import-js`)                                   |
-| 预览图    | Node.js Canvas + Three.js, Puppeteer + Chromium                  |
+| 预览图    | Node.js Canvas                                                   |
 | 反向代理  | Nginx                                                            |
 
 ## 项目结构

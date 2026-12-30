@@ -14,6 +14,7 @@ import { modelDownloadFileName, modelDownloadSourceName } from '../lib/modelDown
 import { prisma } from '../lib/prisma.js';
 import { optionalString, requiredString } from '../lib/requestValidation.js';
 import { sendResourceError } from '../lib/resourceErrorPage.js';
+import { getSetting } from '../lib/settings.js';
 import { deleteCloudFile, keyFromStaticUrl, persistFile } from '../lib/storageProvider.js';
 import { modelDrawingMaxBytes, modelDrawingMaxSizeMb } from '../lib/uploadLimits.js';
 import { authMiddleware, getVerifiedRequestUser, type AuthRequest } from '../middleware/auth.js';
@@ -180,24 +181,47 @@ router.post(
 );
 
 // 解析请求身份：优先 download_token 携带的（5 分钟短令牌），否则查库校验当前登录用户。
-// 分类访问控制依赖 DB 实时角色，不能信任 token payload 里的 role 快照。
+// 令牌只说明「是谁」；角色与禁用状态一律回库取当前值——令牌里的 role 是签发时的快照，
+// 降权或禁用后它仍会按旧角色放行到令牌过期。
 async function resolveDrawingViewer(req: Request, queryToken: string | undefined, modelId: string) {
   const tokenPayload = queryToken ? verifyProtectedResourceToken(queryToken, 'model-drawing', modelId) : null;
   if (queryToken && !tokenPayload) return { expired: true as const };
 
-  let userId = tokenPayload?.userId ?? null;
-  let role = tokenPayload?.role ?? null;
-  if (!userId) {
-    try {
-      const verified = await getVerifiedRequestUser(req);
-      userId = verified?.payload.userId ?? null;
-      role = verified?.payload.role ?? null;
-    } catch {
-      userId = null;
-      role = null;
-    }
+  if (tokenPayload?.userId) {
+    const user = await prisma.user.findUnique({
+      where: { id: tokenPayload.userId },
+      select: { role: true, disabled: true, mustChangePassword: true },
+    });
+    // 令牌对应的账号已被删除或禁用：按未登录处理，不暴露存在性
+    if (!user || user.disabled) return { expired: false as const, userId: null, role: null, mustChangePassword: false };
+    return {
+      expired: false as const,
+      userId: tokenPayload.userId,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
+    };
   }
-  return { expired: false as const, userId, role };
+
+  let userId = null;
+  let role = null;
+  let mustChangePassword = false;
+  try {
+    const verified = await getVerifiedRequestUser(req);
+    userId = verified?.payload.userId ?? null;
+    role = verified?.payload.role ?? null;
+    mustChangePassword = verified?.mustChangePassword ?? false;
+  } catch {
+    userId = null;
+    role = null;
+  }
+  return { expired: false as const, userId, role, mustChangePassword };
+}
+
+/** 「下载功能」关闭时图纸直链同样不可用；管理员例外（要能进后台把开关打开） */
+async function rejectWhenDownloadsDisabled(req: Request, res: Response, role: string | null): Promise<boolean> {
+  if ((await getSetting<boolean>('feature_downloads_enabled')) !== false || role === 'ADMIN') return false;
+  await sendResourceError(req, res, 403, '下载功能已关闭', { htmlTitle: '下载功能已关闭' });
+  return true;
 }
 
 async function sendDrawingFile(
@@ -242,6 +266,11 @@ router.get('/api/models/:id/drawing/:drawingId/download', async (req: Request, r
     await sendResourceError(req, res, 401, '需要登录后才能查看图纸', { htmlTitle: '请先登录' });
     return;
   }
+  if (viewer.mustChangePassword) {
+    await sendResourceError(req, res, 403, '首次登录请先修改密码', { htmlTitle: '请先修改密码' });
+    return;
+  }
+  if (await rejectWhenDownloadsDisabled(req, res, role)) return;
 
   try {
     const m = await prisma.model.findUnique({
@@ -298,6 +327,11 @@ router.get('/api/models/:id/drawing/download', async (req: Request, res: Respons
     await sendResourceError(req, res, 401, '需要登录后才能查看图纸', { htmlTitle: '请先登录' });
     return;
   }
+  if (viewer.mustChangePassword) {
+    await sendResourceError(req, res, 403, '首次登录请先修改密码', { htmlTitle: '请先修改密码' });
+    return;
+  }
+  if (await rejectWhenDownloadsDisabled(req, res, role)) return;
 
   try {
     const m = await prisma.model.findUnique({

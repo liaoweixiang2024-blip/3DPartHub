@@ -359,8 +359,10 @@ a,
   border: 1px solid color-mix(in srgb, var(--color-on-surface) 8%, transparent);
 }
 
+/* 内凹质感（模型详情页的文件下载行）。阴影色按主题取：浅色底上用「文字色」是暗影；
+   深色底上文字色是近白色，照搬会变成一圈白色内发光，所以深色直接用暗影本身。 */
 .milled-inset {
-  box-shadow: inset 0 2px 4px color-mix(in srgb, var(--color-on-surface) 50%, transparent);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 45%);
 }
 
 .theme-light .milled-inset {

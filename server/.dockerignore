@@ -20,6 +20,12 @@ static/drawings/
 static/option-images/
 static/ticket-attachments/
 static/html-previews/
+static/temp-previews/
+static/inquiry-attachments/
+static/category-nav/
+static/selection-assets/
+static/surface-patches/
+static/temp/
 static/logo/
 static/favicon/
 !static/logo/

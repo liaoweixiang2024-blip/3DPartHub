@@ -170,6 +170,16 @@ export function isSafeUrl(value: string): boolean {
   }
 }
 
+const SAME_WINDOW_TARGETS = new Set(['_self', '_parent', '_top']);
+
+/** 开新窗口的 target 都要补 noopener：除 _self/_parent/_top 与空值外（_BLANK、自定义窗口名）
+ *  都会打开新的浏览上下文，只认小写的 _blank 会漏掉它们 */
+export function shouldForceNoopener(target: string | null): boolean {
+  if (target === null) return false;
+  const normalized = target.trim().toLowerCase();
+  return normalized !== '' && !SAME_WINDOW_TARGETS.has(normalized);
+}
+
 function unwrapElement(element: Element) {
   const parent = element.parentNode;
   if (!parent) return;
@@ -225,7 +235,7 @@ function sanitizeNode(node: Node) {
     }
   }
 
-  if (tag === 'a' && element.getAttribute('target') === '_blank') {
+  if (tag === 'a' && shouldForceNoopener(element.getAttribute('target'))) {
     element.setAttribute('rel', 'noopener noreferrer');
   }
 }

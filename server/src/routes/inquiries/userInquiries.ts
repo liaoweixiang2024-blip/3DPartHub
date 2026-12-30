@@ -200,30 +200,9 @@ function inquiryDetailInclude(inquiryId: string) {
     user: {
       select: { id: true, username: true, email: true, avatar: true, company: true, phone: true, address: true },
     },
-    salesAssignee: {
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        avatar: true,
-        company: true,
-        phone: true,
-        department: true,
-        role: true,
-      },
-    },
-    salesAssignedBy: {
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        avatar: true,
-        company: true,
-        phone: true,
-        department: true,
-        role: true,
-      },
-    },
+    // 客户侧只给经办人的展示信息：邮箱、电话、部门是内部联系方式，不能随询价详情下发给客户
+    salesAssignee: { select: { id: true, username: true, avatar: true } },
+    salesAssignedBy: { select: { id: true, username: true, avatar: true } },
   };
 }
 

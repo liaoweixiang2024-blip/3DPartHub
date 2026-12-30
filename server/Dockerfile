@@ -23,17 +23,6 @@ RUN npm run build
 # Compile prisma seed scripts (outside src/, needs separate step)
 RUN npx tsc --outDir dist/prisma --rootDir prisma --module ESNext --moduleResolution bundler --target ES2022 --esModuleInterop --strict --resolveJsonModule --skipLibCheck prisma/seed-categories.ts prisma/seed-beize.ts prisma/selection-column-config.ts
 
-# Copy Three.js + HDR to static/js/ for thumbnail renderer (Puppeteer headless)
-RUN mkdir -p /app/static/js/addons && \
-    cp node_modules/three/build/three.module.js /app/static/js/ && \
-    cp node_modules/three/build/three.core.js /app/static/js/ && \
-    cp -r node_modules/three/examples/jsm/loaders /app/static/js/addons/ && \
-    cp -r node_modules/three/examples/jsm/environments /app/static/js/addons/ && \
-    cp -r node_modules/three/examples/jsm/utils /app/static/js/addons/ && \
-    (test -f /app/static/js/potsdamer_platz_1k.hdr || curl -sSfL \
-      "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/equirectangular/potsdamer_platz_1k.hdr" \
-      -o /app/static/js/potsdamer_platz_1k.hdr || true)
-
 # Inject version from git tag (fall back to "dev")
 ARG APP_VERSION=dev
 RUN echo $APP_VERSION > /app/VERSION
@@ -46,8 +35,7 @@ FROM node:24-alpine
 
 RUN apk update && apk add --no-cache openssl pixman cairo pango giflib libjpeg-turbo \
     postgresql-client curl \
-    su-exec \
-    chromium mesa-gl mesa-egl mesa-dri-gallium
+    su-exec
 
 WORKDIR /app
 
@@ -85,7 +73,6 @@ RUN mkdir -p \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R node:node /app/uploads /app/static /app/default-static
 
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
 ENV HOME=/home/node
 
 EXPOSE 8000

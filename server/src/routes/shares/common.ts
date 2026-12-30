@@ -28,9 +28,13 @@ export function hasShareAccess(shareId: string, hashedPassword: string | null, a
   return Boolean(verifyProtectedResourceToken(token, 'share-access', shareId));
 }
 
-/** 分享公开 info 缓存键（publicShares 的 /info 端点读写同一键，注意 v2 前缀） */
+/** 分享公开 info 缓存键。/info 端点的读写与撤销时的驱逐必须用同一个函数：
+ *  v3 升级时只改了写入端，驱逐端仍删 v2 键，撤销、限额收紧、改密码后旧信息最长
+ *  还能活一个 TTL。版本前缀只在这里出现。 */
+const SHARE_INFO_CACHE_VERSION = 'v3';
+
 export function shareInfoCacheKey(token: string): string {
-  return `cache:share:info:v2:${token}`;
+  return `cache:share:info:${SHARE_INFO_CACHE_VERSION}:${token}`;
 }
 
 /** 删除/更新分享后驱逐公开 info 缓存：撤销、限额收紧、改密码要即时生效，不被 TTL 拖延 */

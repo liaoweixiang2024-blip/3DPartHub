@@ -6,6 +6,7 @@ import { authApi } from '../../api/auth';
 import { createInquiry } from '../../api/inquiries';
 import { getErrorMessage } from '../../lib/errorNotifications';
 import type { InquiryCartItem } from '../../lib/inquiryCart';
+import { inquiryContactTemplateKey } from '../../lib/userLocalData';
 import { useAuthStore } from '../../stores/useAuthStore';
 import Icon from '../shared/Icon';
 
@@ -33,13 +34,9 @@ const DEFAULT_CONTACT_FIELD_LABELS: ContactFieldLabels = {
   contactAddress: 'Address',
 };
 
-function templateStorageKey(userId?: string) {
-  return userId ? `inquiry-contact-template:${userId}` : 'inquiry-contact-template';
-}
-
 function readStoredTemplate(userId?: string): Partial<ContactTemplate> {
   try {
-    const raw = window.localStorage.getItem(templateStorageKey(userId));
+    const raw = window.localStorage.getItem(inquiryContactTemplateKey(userId));
     return raw ? (JSON.parse(raw) as Partial<ContactTemplate>) : {};
   } catch {
     return {};
@@ -48,7 +45,7 @@ function readStoredTemplate(userId?: string): Partial<ContactTemplate> {
 
 function writeStoredTemplate(userId: string | undefined, template: ContactTemplate) {
   try {
-    window.localStorage.setItem(templateStorageKey(userId), JSON.stringify(template));
+    window.localStorage.setItem(inquiryContactTemplateKey(userId), JSON.stringify(template));
   } catch {
     // Local persistence is a convenience; profile save remains the source of truth.
   }

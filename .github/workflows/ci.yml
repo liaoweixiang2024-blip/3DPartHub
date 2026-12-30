@@ -8,6 +8,10 @@ on:
       - master
   workflow_dispatch:
 
+# Least privilege by default: every job in this workflow only needs to read the repo.
+permissions:
+  contents: read
+
 jobs:
   install:
     runs-on: ubuntu-latest
@@ -35,6 +39,70 @@ jobs:
       - name: Generate Prisma client
         working-directory: server
         run: npx prisma generate
+
+  # Dependency audit — report only. `npm audit` exits non-zero as soon as any
+  # known vulnerability exists, so a blocking step would freeze unrelated
+  # releases the moment a new advisory is published. The step keeps failing
+  # (visible on the run) but never fails the workflow.
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Audit production dependencies (report only)
+        continue-on-error: true
+        run: |
+          node <<'EOF'
+          const { spawnSync } = require('node:child_process');
+
+          const RANK = { critical: 0, high: 1, moderate: 2, low: 3, info: 4 };
+          let totalFound = 0;
+
+          for (const dir of ['client', 'server']) {
+            const result = spawnSync('npm', ['audit', '--omit=dev', '--json'], {
+              cwd: dir,
+              encoding: 'utf8',
+              maxBuffer: 64 * 1024 * 1024,
+            });
+            let report = null;
+            try {
+              report = JSON.parse(result.stdout);
+            } catch {
+              report = null;
+            }
+            if (!report?.metadata) {
+              console.log(`[audit] ${dir}: no report (exit ${result.status})`);
+              continue;
+            }
+            const counts = report.metadata.vulnerabilities ?? {};
+            totalFound += Number(counts.total) || 0;
+            console.log(
+              `[audit] ${dir}: ${counts.total ?? 0} known vulnerabilities (critical ${counts.critical ?? 0}, high ${counts.high ?? 0}, moderate ${counts.moderate ?? 0}, low ${counts.low ?? 0})`,
+            );
+            const items = Object.values(report.vulnerabilities ?? {}).sort(
+              (a, b) => (RANK[a.severity] ?? 9) - (RANK[b.severity] ?? 9),
+            );
+            for (const item of items) {
+              const fix = item.fixAvailable;
+              const fixText =
+                typeof fix === 'object' && fix
+                  ? `${fix.name}@${fix.version}${fix.isSemVerMajor ? ' (breaking)' : ''}`
+                  : fix
+                    ? 'non-breaking'
+                    : 'none';
+              console.log(`  - ${item.severity} ${item.name} ${item.range}${item.isDirect ? ' (direct)' : ''} -> fix: ${fixText}`);
+            }
+          }
+
+          console.log(`[audit] total ${totalFound} — report only, does not block the run`);
+          process.exit(totalFound > 0 ? 1 : 0);
+          EOF
 
   client-verify:
     needs: install
@@ -81,6 +149,20 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # 登录准入、验证码校验、缓存驱逐的 Lua 脚本必须在真实 Redis 上实测。
+      # 故意不映射到默认端口 6379：其余测试文件沿用「Redis 不可达」的原有行为，
+      # 只有显式读 TEST_REDIS_URL 的用例会连上来。
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6390:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_REDIS_URL: redis://localhost:6390
 
     steps:
       - name: Checkout
