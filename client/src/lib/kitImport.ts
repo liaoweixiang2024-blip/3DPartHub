@@ -94,8 +94,8 @@ export function parseKitComponentLines(text: string): { items: SelectionComponen
 
     // 无表头：位置解析（向后兼容，过滤空列），第 4 列起自动命名进 specs
     const denseTokens = tokens.filter(Boolean);
-    let name = '';
-    let modelNo = '';
+    let name: string;
+    let modelNo: string;
     let qty = 1;
     if (denseTokens.length >= 3) {
       name = denseTokens[0];

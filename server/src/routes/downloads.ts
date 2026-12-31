@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import type { Prisma } from '@prisma/client';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Router, Request, Response, urlencoded } from 'express';
 import { getBusinessConfig } from '../lib/businessConfig.js';
 import { createModelDownloadToken, createProtectedResourceToken } from '../lib/downloadTokenStore.js';
@@ -22,8 +22,7 @@ const parseBatchDownloadForm = urlencoded({ extended: false, limit: '1mb' });
 
 type DownloadArchiveEntry = { filePath: string; fileName: string };
 type DownloadArchiveLookup =
-  | { ok: true; fileEntries: DownloadArchiveEntry[] }
-  | { ok: false; status: number; detail: string };
+  { ok: true; fileEntries: DownloadArchiveEntry[] } | { ok: false; status: number; detail: string };
 
 function adminOnly(req: AuthRequest, res: Response): boolean {
   if (req.user?.role !== 'ADMIN') {
@@ -774,7 +773,7 @@ router.post(
         `attachment; filename="download.zip"; filename*=UTF-8''${encodeURIComponent(batchZipFileName('downloads', lookup.fileEntries.length))}`,
       );
 
-      const archive = archiver('zip', { zlib: { level: 5 } });
+      const archive = new ZipArchive({ zlib: { level: 5 } });
       archive.on('error', (err) => {
         log.error({ err }, 'Download history batch archive error');
         if (!res.headersSent) {

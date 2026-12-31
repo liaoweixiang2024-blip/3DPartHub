@@ -77,7 +77,7 @@ export function normalizeUploadFilename(value: string, fallback = 'unknown.step'
   // still include Windows-style fake paths; strip those while keeping "/" in
   // model numbers such as SCFM-1/2.
   const leaf = normalized.split('\\').filter(Boolean).pop() || normalized || fallback;
-  let decoded = leaf;
+  let decoded: string;
   try {
     decoded = decodeURIComponent(leaf);
   } catch {

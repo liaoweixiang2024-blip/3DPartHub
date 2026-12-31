@@ -105,7 +105,7 @@ function login(port: number, body: Record<string, unknown>, ip: string): Promise
         res.setEncoding('utf8');
         res.on('data', (chunk) => (raw += chunk));
         res.on('end', () => {
-          let parsed: Record<string, unknown> = {};
+          let parsed: Record<string, unknown>;
           try {
             parsed = JSON.parse(raw) as Record<string, unknown>;
           } catch {

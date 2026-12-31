@@ -1,5 +1,6 @@
 import type { Request } from 'express';
-import rateLimit, { ipKeyGenerator, type Options, type Store } from 'express-rate-limit';
+// 具名导入：默认导出自 8.7 起已废弃，首个请求会打一条 DeprecationWarning
+import { ipKeyGenerator, rateLimit, type Options, type Store } from 'express-rate-limit';
 import helmet from 'helmet';
 import { prefixedRedisKey, redis } from '../lib/cache.js';
 import { logger } from '../lib/logger.js';

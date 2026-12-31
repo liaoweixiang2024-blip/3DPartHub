@@ -34,12 +34,7 @@ interface CreatedStoredToken {
 }
 
 export type ProtectedResourceType =
-  | 'model-drawing'
-  | 'ticket-attachment'
-  | 'inquiry-attachment'
-  | 'batch-download'
-  | 'backup-download'
-  | 'share-access';
+  'model-drawing' | 'ticket-attachment' | 'inquiry-attachment' | 'batch-download' | 'backup-download' | 'share-access';
 
 export interface ProtectedResourceTokenPayload {
   type: ProtectedResourceType;

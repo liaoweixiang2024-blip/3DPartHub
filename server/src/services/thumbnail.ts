@@ -652,9 +652,7 @@ function extractTriangles(gltf: GltfAsset, binData: Buffer): Tri[] {
           if (i0 >= positions.length || i1 >= positions.length || i2 >= positions.length) continue;
 
           // Use per-face normal: average vertex normals or compute from cross product
-          let nx = 0,
-            ny = 0,
-            nz = 0;
+          let nx: number, ny: number, nz: number;
           if (normals?.[i0] && normals[i1] && normals[i2]) {
             nx = (normals[i0].x + normals[i1].x + normals[i2].x) / 3;
             ny = (normals[i0].y + normals[i1].y + normals[i2].y) / 3;

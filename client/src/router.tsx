@@ -351,12 +351,7 @@ function ProtectedPage({ children, requiredRole }: { children: React.ReactNode; 
               <button
                 type="button"
                 onClick={async () => {
-                  let latestSettings = settings;
-                  try {
-                    latestSettings = await refreshSiteConfig();
-                  } catch {
-                    latestSettings = settings;
-                  }
+                  const latestSettings = await refreshSiteConfig().catch(() => settings);
                   if (isAuthModalEnabled(latestSettings)) {
                     setAuthDialogOpen(true);
                     return;

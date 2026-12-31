@@ -6453,12 +6453,8 @@ function Content() {
     // 轮询直到该快照从中断列表消失（每 10s，最长 30 分钟）
     for (let i = 0; i < 180; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10_000));
-      let current: InterruptedRestoreInfo[] = [];
-      try {
-        current = await fetchInterruptedRestores();
-      } catch {
-        continue;
-      }
+      const current = await fetchInterruptedRestores().catch(() => null);
+      if (!current) continue;
       setInterruptedRestores(current);
       if (!current.some((item) => item.durableSnapshot === info.durableSnapshot)) {
         toast(t('adminSettings.rollbackSucceeded'), 'success');

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Router, Response, type NextFunction } from 'express';
 import multer from 'multer';
 import { sendAcceleratedFile } from '../lib/acceleratedDownload.js';
@@ -215,7 +215,7 @@ router.post('/api/batch/download', authMiddleware, requireRole('ADMIN'), async (
     zipPath = join(config.staticDir, 'batch', zipName);
     mkdirSync(join(config.staticDir, 'batch'), { recursive: true });
 
-    const archive = archiver('zip', { zlib: { level: 5 } });
+    const archive = new ZipArchive({ zlib: { level: 5 } });
     const output = createWriteStream(zipPath);
 
     archive.pipe(output);

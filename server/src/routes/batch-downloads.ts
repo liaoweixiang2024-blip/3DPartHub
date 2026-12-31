@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { extname } from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Router, Response, urlencoded } from 'express';
 import { getBusinessConfig } from '../lib/businessConfig.js';
 import { deviceFromRequest } from '../lib/downloadDevice.js';
@@ -301,7 +301,7 @@ async function streamArchive(res: Response, fileEntries: ArchiveEntry[], zipPref
     `attachment; filename="download.zip"; filename*=UTF-8''${encodeURIComponent(batchZipFileName(zipPrefix, fileEntries.length))}`,
   );
 
-  const archive = archiver('zip', { zlib: { level: 5 } });
+  const archive = new ZipArchive({ zlib: { level: 5 } });
   archive.on('error', (err) => {
     log.error({ err }, 'Unified batch archive error');
     if (!res.headersSent) {

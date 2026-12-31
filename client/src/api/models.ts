@@ -338,15 +338,7 @@ export interface ModelPreviewRebuildResponse {
 }
 
 export type ConversionQueueState =
-  | 'active'
-  | 'waiting'
-  | 'delayed'
-  | 'prioritized'
-  | 'waiting-children'
-  | 'completed'
-  | 'failed'
-  | 'paused'
-  | 'unknown';
+  'active' | 'waiting' | 'delayed' | 'prioritized' | 'waiting-children' | 'completed' | 'failed' | 'paused' | 'unknown';
 
 export interface ConversionQueueJob {
   id: string;

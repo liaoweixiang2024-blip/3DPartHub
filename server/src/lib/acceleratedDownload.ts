@@ -125,8 +125,8 @@ export function sendAcceleratedFile(
     return;
   }
 
-  let fileSize = 0;
-  let fileMtimeMs = 0;
+  let fileSize: number;
+  let fileMtimeMs: number;
   try {
     const stat = statSync(absolutePath);
     if (!stat.isFile()) {

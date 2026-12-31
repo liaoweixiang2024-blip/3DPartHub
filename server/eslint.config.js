@@ -1,5 +1,5 @@
 import js from '@eslint/js';
-import importPlugin from 'eslint-plugin-import';
+import importPlugin from 'eslint-plugin-import-x';
 import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
@@ -7,7 +7,7 @@ export default defineConfig([
   globalIgnores(['dist', 'static', 'prisma/seeds']),
   {
     files: ['**/*.ts'],
-    plugins: { import: importPlugin },
+    plugins: { 'import-x': importPlugin },
     extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,
@@ -29,7 +29,7 @@ export default defineConfig([
         'warn',
         { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
-      'import/order': [
+      'import-x/order': [
         'warn',
         {
           groups: ['builtin', 'external', 'internal', 'parent', 'sibling', 'index'],

@@ -100,8 +100,11 @@ export function readStorageSettings(settings: Record<string, unknown> = {}): Sto
 
 /** 根据 DB 设置构造一个 minio 客户端（settingsConnectivity 的连接测试也复用此函数）。 */
 export async function createS3Client(settings: StorageSettings): Promise<MinioClient> {
-  const Minio = (await import('minio')).default;
-  return new Minio.Client({
+  // minio 的入口按加载方式分流：require 拿到带 default 的旧式对象，ESM import 只有命名导出。
+  // 本项目是 ESM，取 .default 得到 undefined——所有云端存储 provider 在构造客户端时就会抛
+  // TypeError（本地存储模式不经过这里，所以长期没暴露）。命名导出两种加载方式都成立。
+  const { Client } = await import('minio');
+  return new Client({
     endPoint: settings.endpoint,
     port: settings.port,
     useSSL: settings.useSSL,
@@ -143,7 +146,7 @@ function parseRangeHeader(header: string | undefined, size: number): { start: nu
 
 // --- S3 provider（单一实现覆盖全部非 local 服务商）---
 
-class S3Storage {
+export class S3Storage {
   private client: MinioClient | null = null;
   private readonly settings: StorageSettings;
 

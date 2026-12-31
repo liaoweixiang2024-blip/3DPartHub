@@ -44,7 +44,7 @@ const INQUIRY_TAB_ICONS: Record<string, string> = {
 async function fetchAllFilteredInquiries(statusFilter: string, search: string) {
   const pageSize = 100;
   let page = 1;
-  let total = 0;
+  let total: number;
   const items: Inquiry[] = [];
   do {
     const result = await getAllInquiries(

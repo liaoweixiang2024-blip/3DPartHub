@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-// nodemailer v10 类型改为命名导出（默认导出不再挂 Transporter namespace）
+// nodemailer v10 起类型改为命名导出（默认导出不再挂 Transporter namespace）
 import type { Transporter } from 'nodemailer';
 import { config } from './config.js';
 import { parseEmailTemplates } from './emailTemplates.js';

@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import AdmZip from 'adm-zip';
 import { Router, Response, type NextFunction } from 'express';
 import multer from 'multer';
@@ -116,7 +116,7 @@ export function createModelTransferRouter({ prisma }: { prisma: PrismaClient | n
     }
 
     const manifest: TransferManifestItem[] = [];
-    const archive = archiver('zip', { zlib: { level: 5 } });
+    const archive = new ZipArchive({ zlib: { level: 5 } });
     const missing: string[] = [];
 
     models.forEach((m, index) => {
@@ -235,7 +235,7 @@ export function createModelTransferRouter({ prisma }: { prisma: PrismaClient | n
       }
       const cleanup = () => rmSync(file.path, { force: true });
 
-      let manifestModels: TransferManifestItem[] | null = null;
+      let manifestModels: TransferManifestItem[] | null;
       let zip: InstanceType<typeof AdmZip> | null = null;
       try {
         zip = new AdmZip(file.path);

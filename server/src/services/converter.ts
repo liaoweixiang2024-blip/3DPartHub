@@ -879,7 +879,7 @@ function meshesToGltf(
     const partMax = posAcc.max as [number, number, number];
     expandBounds(modelBounds, partMin, partMax);
 
-    let materialIdx = 0;
+    let materialIdx: number;
     if (mesh.color) {
       let [r, g, b] = mesh.color;
       // Boost very dark colors for better visibility in dark theme

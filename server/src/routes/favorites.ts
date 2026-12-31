@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { extname } from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Router, Response, urlencoded } from 'express';
 import { getBusinessConfig } from '../lib/businessConfig.js';
 import { deviceFromRequest } from '../lib/downloadDevice.js';
@@ -377,7 +377,7 @@ router.post(
         `attachment; filename="download.zip"; filename*=UTF-8''${encodeURIComponent(batchZipFileName('favorites', fileEntries.length))}`,
       );
 
-      const archive = archiver('zip', { zlib: { level: 5 } });
+      const archive = new ZipArchive({ zlib: { level: 5 } });
       archive.pipe(res);
 
       const usedNames = new Map<string, number>();

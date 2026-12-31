@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import type { PrismaClient } from '@prisma/client';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Router, Request, Response } from 'express';
 import { sendAcceleratedFile } from '../../lib/acceleratedDownload.js';
 import { deviceFromRequest } from '../../lib/downloadDevice.js';
@@ -313,7 +313,7 @@ export function createModelDownloadRouter({ prisma, getMeta }: ModelDownloadCont
           `attachment; filename="model.zip"; filename*=UTF-8''${encodeURIComponent(`${zipBaseName}.zip`)}`,
         );
         res.setHeader('Cache-Control', 'private, no-store');
-        const archive = archiver('zip', { zlib: { level: 5 } });
+        const archive = new ZipArchive({ zlib: { level: 5 } });
         archive.on('error', (err) => {
           logger.error({ err, modelId: id }, '[models] Failed to wrap model download as zip');
           if (!res.headersSent) {

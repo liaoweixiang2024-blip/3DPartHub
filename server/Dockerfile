@@ -25,8 +25,11 @@ RUN npx prisma generate
 # Compile TypeScript for production runtime
 RUN npm run build
 
-# Compile prisma seed scripts (outside src/, needs separate step)
-RUN npx tsc --outDir dist/prisma --rootDir prisma --module ESNext --moduleResolution bundler --target ES2022 --esModuleInterop --strict --resolveJsonModule --skipLibCheck prisma/seed-categories.ts prisma/seed-beize.ts prisma/selection-column-config.ts
+# Compile prisma seed scripts (outside src/, needs separate step).
+# TypeScript 6 refuses to compile named files while a tsconfig is present unless
+# --ignoreConfig is given; that also skips the tsconfig `types` entry, so node
+# types must be requested explicitly.
+RUN npx tsc --ignoreConfig --types node --outDir dist/prisma --rootDir prisma --module ESNext --moduleResolution bundler --target ES2022 --esModuleInterop --strict --resolveJsonModule --skipLibCheck prisma/seed-categories.ts prisma/seed-beize.ts prisma/selection-column-config.ts
 
 # Inject version from git tag (fall back to "dev")
 ARG APP_VERSION=dev

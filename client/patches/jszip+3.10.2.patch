@@ -1,5 +1,5 @@
 diff --git a/node_modules/jszip/index.d.ts b/node_modules/jszip/index.d.ts
-index b1c9308..46cbf44 100644
+index fc04bd4..b76a20b 100644
 --- a/node_modules/jszip/index.d.ts
 +++ b/node_modules/jszip/index.d.ts
 @@ -4,7 +4,7 @@

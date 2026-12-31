@@ -882,7 +882,7 @@ export function createModelManagementRouter({ prisma, metadataDir, getMeta, save
     requireRole('ADMIN'),
     async (req: AuthRequest, res: Response) => {
       const all = req.body?.all === true;
-      let modelIds: string[] = [];
+      let modelIds: string[];
 
       if (all) {
         if (!prisma) {

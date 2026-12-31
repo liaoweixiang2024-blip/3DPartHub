@@ -62,8 +62,7 @@ const RECONVERT_JOB_TTL_MS = 10 * 60 * 1000;
 // fork 隔离子进程执行重转换：occt WASM / gmsh / 软件光栅化都在子进程跑，
 // API 进程事件循环不受影响（在 API 进程内跑会同步冻结全部 HTTP 请求）。
 type RunnerOutcome =
-  | { thumbnailUrl: string | null; result?: Pick<GltfAsset, 'gltfUrl' | 'gltfSize' | 'previewMeta'> }
-  | { error: string };
+  { thumbnailUrl: string | null; result?: Pick<GltfAsset, 'gltfUrl' | 'gltfSize' | 'previewMeta'> } | { error: string };
 
 function runReconvertInChild(job: ReconvertJob, inputPath: string, modelId: string, originalName: string) {
   const runnerPath = new URL('../../workers/reconvertRunner.js', import.meta.url);

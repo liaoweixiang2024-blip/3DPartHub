@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { Prisma } from '@prisma/client';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import AdmZip from 'adm-zip';
 import { Router, Response, type NextFunction } from 'express';
 import multer from 'multer';
@@ -209,7 +209,7 @@ export function createSelectionTransferRouter() {
     };
 
     // 资产收集 + 打包（URL 去重；manifest 引用按 URL 原值保留）
-    const archive = archiver('zip', { zlib: { level: 5 } });
+    const archive = new ZipArchive({ zlib: { level: 5 } });
     const missing: string[] = [];
     const packed = new Set<string>();
     for (const cat of manifest.categories) {

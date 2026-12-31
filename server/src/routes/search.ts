@@ -89,17 +89,15 @@ router.get('/api/search', async (req, res: Response) => {
           .filter(Boolean)
           .slice(0, 10);
         if (tagList.length > 0) {
-          const tagConditions = tagList.map(
-            (tag): Prisma.ModelWhereInput => ({
-              OR: [
-                { name: { contains: tag, mode: 'insensitive' as const } },
-                { description: { contains: tag, mode: 'insensitive' as const } },
-                { partNumber: { contains: tag, mode: 'insensitive' as const } },
-                { category: { contains: tag, mode: 'insensitive' as const } },
-                { categoryRef: { is: { name: { contains: tag, mode: 'insensitive' as const } } } },
-              ],
-            }),
-          );
+          const tagConditions = tagList.map((tag): Prisma.ModelWhereInput => ({
+            OR: [
+              { name: { contains: tag, mode: 'insensitive' as const } },
+              { description: { contains: tag, mode: 'insensitive' as const } },
+              { partNumber: { contains: tag, mode: 'insensitive' as const } },
+              { category: { contains: tag, mode: 'insensitive' as const } },
+              { categoryRef: { is: { name: { contains: tag, mode: 'insensitive' as const } } } },
+            ],
+          }));
           andConditions.push(...tagConditions);
         }
       }

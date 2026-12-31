@@ -492,15 +492,7 @@ export interface RestoreResult {
 }
 
 export type BackupScope =
-  | 'full'
-  | 'models'
-  | 'selection'
-  | 'product_wall'
-  | 'config'
-  | 'users'
-  | 'tickets'
-  | 'inquiries'
-  | 'audit';
+  'full' | 'models' | 'selection' | 'product_wall' | 'config' | 'users' | 'tickets' | 'inquiries' | 'audit';
 
 type HttpError = Error & {
   response?: {
@@ -802,11 +794,15 @@ export async function startBackupJob(scope: BackupScope = 'full'): Promise<strin
     const responseJob = unwrapApiData<JobStartResult>(responseData);
     const message = getResponseMessage(responseData);
     if (httpError.response?.status === 409) {
-      const conflictError = new Error(message || i18n.t('adminSettings.apiBackupConflict'));
+      const conflictError = new Error(message || i18n.t('adminSettings.apiBackupConflict'), {
+        cause: err,
+      });
       (conflictError as Error & { jobId?: string }).jobId = responseJob.jobId;
       throw conflictError;
     }
-    throw new Error(message || httpError.message || i18n.t('adminSettings.apiStartBackupFailed'));
+    throw new Error(message || httpError.message || i18n.t('adminSettings.apiStartBackupFailed'), {
+      cause: err,
+    });
   }
 }
 
@@ -1269,6 +1265,7 @@ async function uploadFileInChunks(
           throw new Error(
             getResponseMessage(httpError.response?.data) ||
               i18n.t('adminSettings.apiChunkUploadFailed', { current: i + 1, total: totalChunks }),
+            { cause: err },
           );
         }
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -1431,6 +1428,7 @@ export async function importBackup(
       getResponseMessage(httpError.response?.data) ||
         httpError.message ||
         i18n.t('adminSettings.apiChunkUploadFailedGeneric'),
+      { cause: err },
     );
   }
 }

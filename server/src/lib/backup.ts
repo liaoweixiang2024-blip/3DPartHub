@@ -436,15 +436,7 @@ const ALLOW_FOREIGN_KEY_SKIP_RESTORE = /^(1|true|yes)$/i.test(process.env.BACKUP
 const STEP_EXTENSIONS = new Set(['.step', '.stp', '.iges', '.igs']);
 
 export type BackupScope =
-  | 'full'
-  | 'models'
-  | 'selection'
-  | 'product_wall'
-  | 'config'
-  | 'users'
-  | 'tickets'
-  | 'inquiries'
-  | 'audit';
+  'full' | 'models' | 'selection' | 'product_wall' | 'config' | 'users' | 'tickets' | 'inquiries' | 'audit';
 
 const BACKUP_SCOPE_LABELS: Record<BackupScope, string> = {
   full: '整站备份',
@@ -1310,13 +1302,7 @@ export async function saveAsBackupRecord(archPath: string, originalName: string)
 interface ImportSaveJob {
   id: string;
   stage:
-    | 'verifying_archive'
-    | 'reading_meta'
-    | 'counting_models'
-    | 'copying_archive'
-    | 'writing_record'
-    | 'done'
-    | 'error';
+    'verifying_archive' | 'reading_meta' | 'counting_models' | 'copying_archive' | 'writing_record' | 'done' | 'error';
   percent: number;
   message: string;
   error?: string;
@@ -3153,8 +3139,8 @@ async function runModuleRestoreFromArchive(
     itemCount: 0,
     fileCount: 0,
   };
-  let readableArchivePath = archPath;
-  let safetySnapshot: string | null = null;
+  let readableArchivePath: string;
+  let safetySnapshot: string | null;
 
   try {
     const archiveSize = statSync(archPath).size;
@@ -3229,7 +3215,9 @@ async function runModuleRestoreFromArchive(
       job.destructiveStarted = true;
       syncJob(job);
     } catch (snapErr: unknown) {
-      throw new Error(`无法创建恢复前安全快照，已中止恢复以保护数据安全: ${getErrorMessage(snapErr)}`);
+      throw new Error(`无法创建恢复前安全快照，已中止恢复以保护数据安全: ${getErrorMessage(snapErr)}`, {
+        cause: snapErr,
+      });
     }
 
     job.percent = 50;
@@ -3369,7 +3357,7 @@ async function runRestoreFromArchive(
   const tmpDir = prepareWorkDir(job.id);
   const result = { dbRestored: false, modelCount: 0, thumbnailCount: 0 };
   let safetySnapshot: string | null = null;
-  let readableArchivePath = archPath;
+  let readableArchivePath: string;
 
   try {
     const archiveSize = statSync(archPath).size;
@@ -3519,7 +3507,9 @@ async function runRestoreFromArchive(
         if (snapSize === 0) throw new Error('安全快照为空');
         addLogEnd(job, t, `安全快照已创建（${formatSize(snapSize)}）`);
       } catch (snapErr: unknown) {
-        throw new Error(`无法创建恢复前安全快照，已中止恢复以保护数据安全: ${getErrorMessage(snapErr)}`);
+        throw new Error(`无法创建恢复前安全快照，已中止恢复以保护数据安全: ${getErrorMessage(snapErr)}`, {
+          cause: snapErr,
+        });
       }
 
       // 进入破坏性阶段前，把安全快照持久化到 _safety_snapshots/ 并写 marker。
@@ -3566,7 +3556,9 @@ async function runRestoreFromArchive(
           if (!ALLOW_FOREIGN_KEY_SKIP_RESTORE) {
             addLog(job, '检测到外键一致性错误，已回滚到恢复前安全快照');
             await rollbackToSafetySnapshot(safetySnapshot, job);
-            throw new Error(`备份数据存在外键一致性问题，已中止恢复以避免数据关系损坏: ${getErrorMessage(err)}`);
+            throw new Error(`备份数据存在外键一致性问题，已中止恢复以避免数据关系损坏: ${getErrorMessage(err)}`, {
+              cause: err,
+            });
           }
 
           addLog(job, '检测到历史数据存在孤儿外键，改用跳过外键约束模式恢复...');
@@ -5304,7 +5296,7 @@ function readArchiveManifest(archive: string): BackupManifest | null {
     return JSON.parse(raw) as BackupManifest;
   } catch (err) {
     if (isArchiveEntryMissing(err)) return null;
-    throw new Error(`读取备份清单失败: ${extractCommandError(err)}`);
+    throw new Error(`读取备份清单失败: ${extractCommandError(err)}`, { cause: err });
   }
 }
 
@@ -5407,7 +5399,7 @@ async function sha256FileWithProgress(path: string, onProgress?: (percent: numbe
   let lastPercent = -1;
   await new Promise<void>((resolve, reject) => {
     const stream = createReadStream(path);
-    stream.on('data', (chunk: Buffer) => {
+    stream.on('data', (chunk) => {
       hash.update(chunk);
       if (!onProgress || total <= 0) return;
       processed += chunk.length;
@@ -6445,6 +6437,7 @@ async function commitRestoreFilePlan(plan: RestoreFilePlan, job: RestoreJob): Pr
       `文件目录恢复失败，${rollbackOk ? '已回滚已替换目录' : '部分目录回滚失败，旧目录备份已保留'}: ${getErrorMessage(
         err,
       )}`,
+      { cause: err },
     );
   } finally {
     if (cleanupReplacedBackups) cleanupDirectoryBackups(replacements, job);
@@ -6613,7 +6606,7 @@ async function extractArchiveEntryAsync(archive: string, destination: string, en
     return true;
   } catch (err) {
     if (isArchiveEntryMissing(err)) return false;
-    throw new Error(`提取备份内容失败: ${extractCommandError(err)}`);
+    throw new Error(`提取备份内容失败: ${extractCommandError(err)}`, { cause: err });
   }
 }
 
@@ -6799,7 +6792,7 @@ function extractArchiveEntry(archive: string, destination: string, entry: string
     return true;
   } catch (err) {
     if (isArchiveEntryMissing(err)) return false;
-    throw new Error(`提取备份内容失败: ${extractCommandError(err)}`);
+    throw new Error(`提取备份内容失败: ${extractCommandError(err)}`, { cause: err });
   }
 }
 
@@ -6817,7 +6810,7 @@ function archiveContainsEntry(archive: string, entry: string): boolean {
     return true;
   } catch (err) {
     if (isArchiveEntryMissing(err)) return false;
-    throw new Error(`检查备份内容失败: ${extractCommandError(err)}`);
+    throw new Error(`检查备份内容失败: ${extractCommandError(err)}`, { cause: err });
   }
 }
 
@@ -6852,7 +6845,7 @@ function ensureBackupStoredInActiveDir(id: string) {
       }
     }
   } catch (err) {
-    throw new Error(`迁移备份存储位置失败: ${extractCommandError(err)}`);
+    throw new Error(`迁移备份存储位置失败: ${extractCommandError(err)}`, { cause: err });
   }
 }
 

@@ -202,19 +202,18 @@ async function resolveDrawingViewer(req: Request, queryToken: string | undefined
     };
   }
 
-  let userId = null;
-  let role = null;
-  let mustChangePassword = false;
+  let verified: Awaited<ReturnType<typeof getVerifiedRequestUser>>;
   try {
-    const verified = await getVerifiedRequestUser(req);
-    userId = verified?.payload.userId ?? null;
-    role = verified?.payload.role ?? null;
-    mustChangePassword = verified?.mustChangePassword ?? false;
+    verified = await getVerifiedRequestUser(req);
   } catch {
-    userId = null;
-    role = null;
+    verified = null;
   }
-  return { expired: false as const, userId, role, mustChangePassword };
+  return {
+    expired: false as const,
+    userId: verified?.payload.userId ?? null,
+    role: verified?.payload.role ?? null,
+    mustChangePassword: verified?.mustChangePassword ?? false,
+  };
 }
 
 /** 「下载功能」关闭时图纸直链同样不可用；管理员例外（要能进后台把开关打开） */

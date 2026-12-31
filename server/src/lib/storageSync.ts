@@ -297,8 +297,9 @@ async function createObjectStorageClient(
     settingString(settings, 'storage_endpoint'),
     settingBoolean(settings, 'storage_use_ssl', true),
   );
-  const Minio = (await import('minio')).default;
-  const client = new Minio.Client({
+  // 命名导出：ESM import 下 minio 没有 default（取 .default 会得到 undefined）
+  const { Client } = await import('minio');
+  const client = new Client({
     endPoint: endpoint.endPoint,
     port: endpoint.port,
     useSSL: endpoint.useSSL,

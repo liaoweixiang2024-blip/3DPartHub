@@ -375,7 +375,7 @@ export const conversionWorker = createWorker(
         });
       }
 
-      throw new Error(message);
+      throw new Error(message, { cause: err });
     }
   },
   { concurrency: initialWorkerConcurrency },

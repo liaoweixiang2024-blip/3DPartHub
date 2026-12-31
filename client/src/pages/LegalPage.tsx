@@ -97,12 +97,7 @@ export default function LegalPage() {
         <button
           type="button"
           onClick={async () => {
-            let latestSettings = settings;
-            try {
-              latestSettings = await refreshSiteConfig();
-            } catch {
-              latestSettings = settings;
-            }
+            const latestSettings = await refreshSiteConfig().catch(() => settings);
             if (isAuthModalEnabled(latestSettings)) {
               setAuthOpen(true);
             } else {

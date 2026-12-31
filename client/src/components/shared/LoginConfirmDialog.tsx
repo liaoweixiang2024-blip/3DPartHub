@@ -55,12 +55,7 @@ export default function LoginConfirmDialog({ open, onClose, reason, returnUrl, o
         onLoginRef.current();
         return;
       }
-      let latestSettings = knownSettings || getResolvedSettings();
-      try {
-        latestSettings = knownSettings || (await refreshSiteConfig());
-      } catch {
-        latestSettings = knownSettings || getResolvedSettings();
-      }
+      const latestSettings = knownSettings || (await refreshSiteConfig().catch(() => getResolvedSettings()));
       if (isAuthModalEnabled(latestSettings)) {
         setAuthOpen(true);
         return;
@@ -85,12 +80,7 @@ export default function LoginConfirmDialog({ open, onClose, reason, returnUrl, o
     setShouldShowPrompt(shouldShowLoginPromptForRequest(resolvedReturnUrl, initialSettings));
 
     const resolvePromptState = async () => {
-      let latestSettings = initialSettings;
-      try {
-        latestSettings = await refreshSiteConfig();
-      } catch {
-        latestSettings = getResolvedSettings();
-      }
+      const latestSettings = await refreshSiteConfig().catch(() => getResolvedSettings());
       if (cancelled || promptRequestRef.current !== requestId) return;
       if (shouldShowLoginPromptForRequest(resolvedReturnUrl, latestSettings)) {
         setShouldShowPrompt(true);

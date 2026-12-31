@@ -51,8 +51,7 @@ const MODEL_ADMIN_PANEL_CLASS =
 type ModelAdminTab = 'models' | 'suggestions' | 'groups' | 'failed' | 'deleted';
 type DeletedPurgeMode = 'selected' | 'all';
 type ModelGroupConfirm =
-  | { type: 'remove'; group: ModelGroupItem; modelId: string }
-  | { type: 'delete'; group: ModelGroupItem };
+  { type: 'remove'; group: ModelGroupItem; modelId: string } | { type: 'delete'; group: ModelGroupItem };
 type SearchInputProps = ReturnType<typeof useImeSafeSearchInput>['inputProps'];
 
 function AdminSearchField({

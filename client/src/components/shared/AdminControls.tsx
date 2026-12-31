@@ -2,14 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import Icon from './Icon';
 
 export type AdminButtonVariant =
-  | 'primary'
-  | 'secondary'
-  | 'neutral'
-  | 'tonal'
-  | 'danger'
-  | 'ghost'
-  | 'warning'
-  | 'success';
+  'primary' | 'secondary' | 'neutral' | 'tonal' | 'danger' | 'ghost' | 'warning' | 'success';
 export type AdminButtonSize = 'sm' | 'md' | 'icon-sm' | 'icon-md';
 
 const baseButtonClass =

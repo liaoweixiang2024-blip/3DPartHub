@@ -488,7 +488,7 @@ async function ensureProductWallPreview(row: ProductWallImageRow): Promise<Produ
   const sourcePath = productWallLocalPathFromUrl(row.imageUrl);
   if (!sourcePath) return row;
 
-  let sourceSize = 0;
+  let sourceSize: number;
   try {
     sourceSize = statSync(sourcePath).size;
   } catch {
@@ -703,9 +703,7 @@ const DEFAULT_IMAGE_RATIO = '4 / 5';
 export type RasterImageHeader = { kind: 'raster'; width: number; height: number };
 
 export type ImageHeader =
-  | RasterImageHeader
-  | { kind: 'svg'; width: number | null; height: number | null }
-  | { kind: 'unknown' };
+  RasterImageHeader | { kind: 'svg'; width: number | null; height: number | null } | { kind: 'unknown' };
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 

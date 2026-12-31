@@ -525,7 +525,7 @@ export function createPublicSharesRouter() {
     // 分享被断 3 次续传就烧掉 3 个名额，可能只服务 1 个真实用户（可用性缺陷）。
     // 与模型下载令牌的打点去重同款语义；Redis 抖动按首次处理（多计、不放行超额）。
     const sessionKey = prefixedRedisKey(`share_dl_session:${share.id}:${req.ip || 'unknown'}`);
-    let countedThisSession = true;
+    let countedThisSession: boolean;
     try {
       countedThisSession = (await redis.set(sessionKey, '1', 'EX', 300, 'NX')) === 'OK';
     } catch {
